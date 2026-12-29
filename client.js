@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
     const CHECK_INTERVAL_MS = 10 * 60 * 1000
     /** Minimum gap between window-focus re-checks. */
     const FOCUS_MIN_GAP_MS = 2 * 60 * 1000
+    /** Minimum gap between profile-change re-checks. */
+    const CHANGE_MIN_GAP_MS = 60 * 1000
     /** How many version listings are asked at once. */
     const LOOKUP_CONCURRENCY = 3
 
@@ -40,6 +42,7 @@ window.__ModuleLoader__.load({
         updateRestart: '{name} updated to {version}. Restart DeepSeek Harness to finish.',
         updateFailed: 'Could not update {name} to {version}.',
         updateError: 'Could not update {name}: {message}',
+        updateNeedsApproval: 'Could not update {name} to {version}: pnpm needs build-script approval. Open Plugins to allow them and retry.',
         openPlugins: 'Open Plugins',
         openPlugin: 'Open {name} in Plugins',
         dismiss: 'Dismiss',
@@ -54,6 +57,7 @@ window.__ModuleLoader__.load({
         updateRestart: '{name} 已更新到 {version}，重启 DeepSeek Harness 后生效。',
         updateFailed: '无法将 {name} 更新到 {version}。',
         updateError: '无法更新 {name}：{message}',
+        updateNeedsApproval: '无法将 {name} 更新到 {version}：pnpm 需要构建脚本授权。请打开插件页允许后重试。',
         openPlugins: '打开插件页',
         openPlugin: '在插件页打开 {name}',
         dismiss: '忽略',
@@ -113,6 +117,7 @@ window.__ModuleLoader__.load({
       zIndex: 1000,
       width: 360,
       maxWidth: 'calc(100vw - 32px)',
+      maxHeight: 'min(72vh, 560px)',
       display: 'flex',
       flexDirection: 'column',
       gap: 10,
@@ -146,6 +151,10 @@ window.__ModuleLoader__.load({
       display: 'flex',
       flexDirection: 'column',
       gap: 8,
+      minHeight: 0,
+      flex: '1 1 auto',
+      overflowY: 'auto',
+      paddingRight: 2,
     }
     const rowStyle = {
       display: 'flex',
@@ -157,13 +166,18 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l3, rgba(127, 127, 127, 0.18))',
     }
     const nameButtonStyle = {
-      all: 'unset',
       display: 'block',
       maxWidth: '100%',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
       whiteSpace: 'nowrap',
       cursor: 'pointer',
+      padding: 0,
+      border: 'none',
+      background: 'none',
+      textAlign: 'left',
+      fontFamily: 'inherit',
+      lineHeight: 'inherit',
       fontSize: 13,
       fontWeight: 500,
       color: 'var(--dsw-alias-label-primary, inherit)',
@@ -193,12 +207,14 @@ window.__ModuleLoader__.load({
       cursor: 'pointer',
     }
     const iconButtonStyle = {
-      all: 'unset',
       width: 24,
       height: 24,
       display: 'inline-flex',
       alignItems: 'center',
       justifyContent: 'center',
+      padding: 0,
+      border: 'none',
+      background: 'none',
       borderRadius: 6,
       cursor: 'pointer',
       fontSize: 16,
@@ -210,6 +226,20 @@ window.__ModuleLoader__.load({
       justifyContent: 'flex-end',
       gap: 8,
     }
+
+    /** Hover and focus-visible rules; rendered with the notice so unmounting removes them. */
+    const RUNTIME_CSS = `
+.dsh-update-watch-name:hover { text-decoration: underline; }
+.dsh-update-watch-primary:hover { filter: brightness(1.06); }
+.dsh-update-watch-ghost:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
+.dsh-update-watch-name:focus-visible,
+.dsh-update-watch-primary:focus-visible,
+.dsh-update-watch-ghost:focus-visible,
+.dsh-update-watch-icon:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, #2F6BFF);
+  outline-offset: 2px;
+}
+`
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote:pluginManager'],
@@ -231,7 +261,7 @@ window.__ModuleLoader__.load({
         function UpdateWatchNotice(props) {
           const translate = props !== undefined && typeof props.t === 'function' ? props.t : t
           const [updates, setUpdates] = useState([])
-          const [dismissedFor, setDismissedFor] = useState('')
+          const [dismissed, setDismissed] = useState([])
           const [busy, setBusy] = useState(null)
           const [status, setStatus] = useState(null)
           const lastCheck = useRef(Date.now())
@@ -265,11 +295,25 @@ window.__ModuleLoader__.load({
             }
             window.addEventListener('focus', onFocusOrVisible)
             document.addEventListener('visibilitychange', onFocusOrVisible)
+            let unsubscribe
+            try {
+              const remote = ctx.remote
+              if (remote !== undefined && typeof remote.$on === 'function') {
+                const off = remote.$on('plugin-manager/changed', () => {
+                  if (Date.now() - lastCheck.current < CHANGE_MIN_GAP_MS) return
+                  void runCheck()
+                })
+                if (typeof off === 'function') unsubscribe = off
+              }
+            } catch (_error) {
+              // Forwarded events are optional; the timer and focus checks still run.
+            }
             return () => {
               clearTimeout(first)
               clearInterval(interval)
               window.removeEventListener('focus', onFocusOrVisible)
               document.removeEventListener('visibilitychange', onFocusOrVisible)
+              if (unsubscribe !== undefined) unsubscribe()
             }
           }, [runCheck])
 
@@ -286,13 +330,19 @@ window.__ModuleLoader__.load({
                 return
               }
               const application = answer.value.result === undefined ? undefined : answer.value.result.application
-              if (answer.value.step === 'install' && (application === 'applied' || application === 'restart-required')) {
+              if (answer.value.step === 'install' && application !== 'failed' && application !== 'cancelled') {
                 const key = application === 'restart-required' ? 'updateRestart' : 'updated'
                 setStatus({ tone: application === 'restart-required' ? 'info' : 'ok', text: translate(key, { name: item.name, version: item.to }) })
                 setUpdates(previous => previous.filter(entry => entry.name !== item.name))
                 return
               }
-              const error = answer.value.result === undefined ? undefined : answer.value.result.error
+              const result = answer.value.result
+              const pendingBuilds = result === undefined ? undefined : result.pendingBuilds
+              if (Array.isArray(pendingBuilds) && pendingBuilds.length > 0) {
+                setStatus({ tone: 'error', text: translate('updateNeedsApproval', { name: item.name, version: item.to }) })
+                return
+              }
+              const error = result === undefined ? undefined : result.error
               const code = error === undefined || error === null ? undefined : error.code
               setStatus({
                 tone: 'error',
@@ -323,12 +373,13 @@ window.__ModuleLoader__.load({
             if (navigation !== undefined && typeof navigation.openBundle === 'function') navigation.openBundle(name)
           }, [])
 
-          const signature = updates.map(entry => `${entry.name}@${entry.to}`).join('|')
-          const visible = updates.length > 0 && signature !== dismissedFor
+          const entryKey = entry => `${entry.name}@${entry.to}`
+          const pending = updates.filter(entry => !dismissed.includes(entryKey(entry)))
+          const visible = pending.length > 0
           if (!visible && status === null) return null
 
           const dismiss = () => {
-            setDismissedFor(signature)
+            setDismissed(previous => [...new Set([...previous, ...updates.map(entryKey)])])
             setStatus(null)
           }
 
@@ -338,6 +389,7 @@ window.__ModuleLoader__.load({
             'data-update-watch': '',
             style: cardStyle,
           },
+            h('style', null, RUNTIME_CSS),
             h('div', { style: headerStyle },
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
                 h('span', {
@@ -354,19 +406,21 @@ window.__ModuleLoader__.load({
                 )),
                 h('span', { style: titleStyle }, translate('title')),
               ),
-              h('button', { type: 'button', style: iconButtonStyle, 'aria-label': translate('close'), onClick: dismiss }, '×'),
+              h('button', { type: 'button', className: 'dsh-update-watch-icon', style: iconButtonStyle, 'aria-label': translate('close'), onClick: dismiss }, '×'),
             ),
-            updates.length === 0 ? null : h('div', { style: listStyle },
-              updates.map(item => h('div', { key: item.name, style: rowStyle, 'data-update-watch-item': item.name },
+            pending.length === 0 ? null : h('div', { style: listStyle },
+              pending.map(item => h('div', { key: item.name, style: rowStyle, 'data-update-watch-item': item.name },
                 h('div', { style: { minWidth: 0, flex: 1 } },
                   h('button', {
-                    type: 'button', style: nameButtonStyle, title: translate('openPlugin', { name: item.name }),
+                    type: 'button', className: 'dsh-update-watch-name', style: nameButtonStyle,
+                    title: translate('openPlugin', { name: item.name }),
+                    'aria-label': translate('openPlugin', { name: item.name }),
                     onClick: () => { openBundle(item.name) },
                   }, item.name),
                   h('div', { style: metaStyle }, `${item.from} → ${item.to}`),
                 ),
                 h('button', {
-                  type: 'button', style: primaryButtonStyle,
+                  type: 'button', className: 'dsh-update-watch-primary', style: primaryButtonStyle,
                   disabled: busy !== null,
                   'aria-busy': busy === item.name ? 'true' : undefined,
                   'aria-label': translate('updateAria', { name: item.name, version: item.to }),
@@ -386,8 +440,8 @@ window.__ModuleLoader__.load({
               },
             }, status.text),
             h('div', { style: footerStyle },
-              h('button', { type: 'button', style: ghostButtonStyle, onClick: openPlugins }, translate('openPlugins')),
-              h('button', { type: 'button', style: ghostButtonStyle, onClick: dismiss }, translate('dismiss')),
+              h('button', { type: 'button', className: 'dsh-update-watch-ghost', style: ghostButtonStyle, onClick: openPlugins }, translate('openPlugins')),
+              h('button', { type: 'button', className: 'dsh-update-watch-ghost', style: ghostButtonStyle, onClick: dismiss }, translate('dismiss')),
             ),
           )
         }
