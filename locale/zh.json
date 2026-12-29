@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "更新监视",
+    "description": "后台检查已安装插件是否有新的 npm 版本，并显示带一键更新的浮动提示。",
+    "detail": "docs/DETAIL.md"
+  }
+}

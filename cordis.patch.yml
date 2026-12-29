@@ -1,0 +1,5 @@
+# Update Watch: the Host row only makes this package a profile bundle; the
+# Client half (client.js) owns the background checks and the notice.
+- insert:
+    - id: update-watch
+      name: dsh-update-watch

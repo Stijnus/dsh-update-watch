@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Update watch",
+    "description": "Checks installed plugins for newer npm versions in the background and shows a floating notice with one-click updates.",
+    "detail": "docs/DETAIL.md"
+  }
+}
