@@ -89,5 +89,6 @@ release. Keep the release notes honest about what was and was not exercised.
 | 0.4.2 | End-to-end update test (`verify/e2e-update.cjs`, `npm run test:e2e`) and README docs; no runtime change | lead session |
 | 0.4.3 | Maintenance release: market-index publish-time record; no runtime change | lead session |
 | 0.4.4 | My Plugins Settings tab and right-rail Latest release version card | lead session |
+| 0.4.5 | Version card reads the installed version on every request so a bumped linked checkout is not shown as update-available | lead session |
 
-**Next free version: 0.4.5.** Claim it here before tagging.
+**Next free version: 0.4.6.** Claim it here before tagging.

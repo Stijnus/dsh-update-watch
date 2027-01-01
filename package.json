@@ -1,6 +1,6 @@
 {
   "name": "dsh-update-watch",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Automatic background checks for newer versions of installed DeepSeek Harness plugins, with a floating notice that offers one-click updates, Update all, live progress and build-script approval; on Desktop it also mirrors the built-in DeepSeek Harness updater in the notice and Settings, and a small update icon remains after dismissal.",
   "author": "stijnus",
   "license": "MIT",
