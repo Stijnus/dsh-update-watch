@@ -62,8 +62,8 @@
     },
     "catalog": {
       "summary": {
-        "en": "Watches installed npm plugins for new versions and shows a floating notice with one-click Update, Update all, live progress, build-script approval and settings rows in Settings → General → Updates.",
-        "zh": "后台检查从 npm 安装的插件是否有新版本，并显示浮动更新提示，支持单个更新、全部更新、实时进度、构建脚本授权，以及在“设置 → 通用 → 更新”中配置。"
+        "en": "Watches installed npm plugins for new versions and shows a floating notice with one-click Update, Update all, live progress, build-script approval and settings rows in Settings → General → Version and updates.",
+        "zh": "后台检查从 npm 安装的插件是否有新版本，并显示浮动更新提示，支持单个更新、全部更新、实时进度、构建脚本授权，以及在“设置 → 通用 → 版本与更新”中配置。"
       },
       "category": "ui"
     }

@@ -35,7 +35,7 @@
 - **Update all** updates every ready plugin in order and reports the batch result.
 - A refresh button in the notice and **Check now** in the settings rows check
   immediately; the settings status counts only updates still shown.
-- Settings rows under **Settings → General → Updates**: automatic checks,
+- Settings rows under **Settings → General → Version and updates**: automatic checks,
   5/10/30/60 minute interval, prerelease versions, check now with its description,
   and resetting dismissed updates.
 - Window-focus, visibility, online and debounced plugin-change triggers, shared

@@ -29,7 +29,7 @@ with the new versions, one-click **Update** buttons and live progress.
   or build-script approval prompt is only hidden for the current window and
   returns after a reload, so the prompt is never lost.
 - A refresh button in the notice checks immediately. Rows in **Settings → General
-  → Updates** also have **Check now**, the automatic-check switch, the interval,
+  → Version and updates** also have **Check now**, the automatic-check switch, the interval,
   an option to include prereleases, and a way to show dismissed updates again.
 - One action per row, a single live region that announces checking, each update
   step and the batch progress, focus that stays in the notice while an update runs,
@@ -78,7 +78,7 @@ dsh plugin add dsh-update-watch
 ```
 
 Then enable the **Update watch** bundle on **Plugins** if it is not on already.
-No configuration is needed; settings live in **Settings → General → Updates**.
+No configuration is needed; settings live in **Settings → General → Version and updates**.
 
 ## Requirements
 

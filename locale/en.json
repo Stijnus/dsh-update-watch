@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Update watch",
-    "description": "Checks installed npm plugins for newer versions in the background and shows a floating Update notice with one-click Update and Update all, live progress, build-script approval and settings rows under Settings → General → Updates. Only registry-installed profile bundles are checked; nothing installs without your click.",
+    "description": "Checks installed npm plugins for newer versions in the background and shows a floating Update notice with one-click Update and Update all, live progress, build-script approval and settings rows under Settings → General → Version and updates. Only registry-installed profile bundles are checked; nothing installs without your click.",
     "detail": "docs/DETAIL.md"
   }
 }
