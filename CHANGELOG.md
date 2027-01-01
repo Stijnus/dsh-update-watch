@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — 2027-01-01
+
+### Changed
+
+- Release tooling: publish through npm trusted publishing (OIDC) so the release
+  carries a provenance attestation. No runtime change.
 ## 0.4.0 — 2027-01-01
 
 ### Added
