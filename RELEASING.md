@@ -1,9 +1,24 @@
 # Releasing
 
-Releases are tag-driven: pushing a `v*` tag runs `.github/workflows/release.yml`,
-which checks the tag against `package.json`, runs the tests, publishes to npm with
-a provenance attestation, then creates the GitHub Release with the published npm
-tarball and its checksum. A manual workflow run is a dry run only.
+> **Shared release pipeline (current).** `.github/workflows/release.yml` is a
+> thin caller of the reusable workflow in
+> [`Stijnus/dsh-plugin-workflows`](https://github.com/Stijnus/dsh-plugin-workflows).
+> A `v*` tag validates the tag, installs, typechecks/builds/tests, publishes to
+> npm with provenance, creates the GitHub Release with the exact npm tarball and
+> SHA-256, records the publish time in `market-index.json` (this repository and
+> the suite index) and purges jsDelivr. **The market-index update is automatic**
+> — no manual edit or commit is needed after npm confirms the version.
+> `workflow_dispatch` is a dry run; set `sync_index=true` to refresh the indexes
+> for an already published version. Trusted-publishing setup and the release
+> steps below remain valid unless they mention a separate `github-release.yml`
+> or a manual market-index update.
+
+Releases are tag-driven: pushing a `v*` tag runs the shared release workflow,
+which checks the tag against `package.json`, runs the tests and optional
+checks, publishes to npm with a provenance attestation, creates the GitHub
+Release with the verified npm tarball and checksum, and updates the market
+indexes. A manual workflow run is a dry run only; set `sync_index=true` to
+refresh the indexes for an already published version.
 
 ## One-time setup: npm trusted publishing
 
@@ -54,17 +69,13 @@ git push origin "v${release_version}"
 
 ## Market index
 
-`market-index.json` in this repository is the local DSH format-1 index. The suite's
-canonical index lives in `Stijnus/dsh-composer-predictions/market-index.json`; add
-or bump this package's entry there too, with the published version, its registry
-`publishTimestamp` in Unix seconds and its `engines.dsh` range.
-
-```sh
-npm view dsh-update-watch time --json
-node -p "Math.floor(Date.parse('<ISO publish time>')/1000)"
-```
-
-Commit and push the index only after the published version is visible.
+`market-index.json` in this repository is the local DSH format-1 index. The
+suite's canonical index lives in
+`Stijnus/dsh-composer-predictions/market-index.json`. The shared release
+workflow records the new version, npm `publishTimestamp` and `engines.dsh` in
+both automatically after npm confirms the version, and purges jsDelivr. No
+manual index commit is needed; recover with a manual `sync_index=true` run if
+the index step failed.
 
 ## Verify
 
