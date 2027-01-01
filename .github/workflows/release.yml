@@ -130,13 +130,26 @@ jobs:
           if (`v${version}` !== process.env.GITHUB_REF_NAME) {
             throw new Error(`tag ${process.env.GITHUB_REF_NAME} does not match package.json version ${version}`);
           }
-          const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`);
-          if (!response.ok) throw new Error(`Registry lookup failed: ${response.status}`);
+          async function fetchReady(url, label, attempts = 30) {
+            let reason = 'no attempt';
+            for (let attempt = 1; attempt <= attempts; attempt++) {
+              try {
+                const answer = await fetch(url);
+                if (answer.ok) return answer;
+                reason = `HTTP ${answer.status}`;
+              } catch (error) {
+                reason = error instanceof Error ? error.message : String(error);
+              }
+              console.log(`${label} is not ready (${reason}); attempt ${attempt}/${attempts}`);
+              await new Promise((resolve) => setTimeout(resolve, 15000));
+            }
+            throw new Error(`${label} failed after ${attempts} attempts: ${reason}`);
+          }
+          const response = await fetchReady(`https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`, 'Registry version lookup');
           const metadata = await response.json();
           const url = metadata.dist?.tarball;
           if (!url) throw new Error('Published version has no tarball URL');
-          const download = await fetch(url);
-          if (!download.ok) throw new Error(`Tarball download failed: ${download.status}`);
+          const download = await fetchReady(url, 'npm tarball download');
           const bytes = Buffer.from(await download.arrayBuffer());
           const [algorithm, expected] = (metadata.dist.integrity ?? '').split('-');
           if (!algorithm || !expected) throw new Error('Published version has no integrity hash');
