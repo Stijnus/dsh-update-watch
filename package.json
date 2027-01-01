@@ -1,8 +1,26 @@
 {
   "name": "dsh-update-watch",
-  "version": "0.1.0",
-  "description": "Automatic background checks for newer versions of installed DeepSeek Harness plugins, with a floating notice that offers one-click updates.",
+  "version": "0.2.0",
+  "description": "Automatic background checks for newer versions of installed DeepSeek Harness plugins, with a floating notice that offers one-click updates, Update all, live progress and build-script approval.",
+  "author": "stijnus",
+  "license": "MIT",
+  "main": "index.js",
   "type": "module",
+  "scripts": {
+    "test": "node --check index.js && node --check client.js && node --test"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "plugins",
+    "updates",
+    "notifications",
+    "update-notifier"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -18,6 +36,7 @@
     "locale/*.json",
     "docs",
     "icon.svg",
+    "LICENSE",
     "README.md",
     "CHANGELOG.md"
   ],
@@ -43,8 +62,8 @@
     },
     "catalog": {
       "summary": {
-        "en": "Watches installed plugins for newly published versions and shows a floating notice with one-click Update buttons.",
-        "zh": "后台检查已安装插件是否有新版本发布，并显示带一键更新按钮的浮动提示。"
+        "en": "Watches installed npm plugins for new versions and shows a floating notice with one-click Update, Update all, live progress, build-script approval and settings rows in Settings → General → Updates.",
+        "zh": "后台检查从 npm 安装的插件是否有新版本，并显示浮动更新提示，支持单个更新、全部更新、实时进度、构建脚本授权，以及在“设置 → 通用 → 更新”中配置。"
       },
       "category": "ui"
     }

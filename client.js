@@ -4,9 +4,11 @@
  * The Plugins page checks npm for newer versions once when it opens (and on
  * Refresh). A long-running page keeps that first answer, so a plugin released
  * while the app is open never shows its Update button. This bundle runs that
- * same check on a timer and when the window regains focus, then raises a small
- * floating notice listing each plugin with a newer installable version. Each
- * row offers a direct Update button and links to the plugin's Plugins page.
+ * same check in the background — with a timeout, per-plugin isolation and
+ * persisted settings — and raises a floating notice listing each plugin with
+ * a newer installable version. Every row offers a direct Update button; the
+ * whole notice offers Update all, progress, build-script approval, and
+ * links to the plugin's Plugins page.
  *
  * Only profile bundles installed from a registry under their own name are
  * checked (`update: 'registry'` in the Host listing), matching the built-in
@@ -18,228 +20,1229 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useRef, useState } = React
+    const { useEffect, useRef, useState } = React
 
     const NS = 'update-watch'
     /** First check after startup, so booting and freshly installing stay calm. */
-    const STARTUP_DELAY_MS = 4000
-    /** Background re-check interval while the page is open. */
-    const CHECK_INTERVAL_MS = 10 * 60 * 1000
+    const STARTUP_DELAY_MS = 2500
     /** Minimum gap between window-focus re-checks. */
     const FOCUS_MIN_GAP_MS = 2 * 60 * 1000
-    /** Minimum gap between profile-change re-checks. */
-    const CHANGE_MIN_GAP_MS = 60 * 1000
+    /** Minimum gap between plugin-change re-checks. */
+    const CHANGE_MIN_GAP_MS = 30 * 1000
+    /** Debounce for bursty plugin-manager change events. */
+    const CHANGE_DEBOUNCE_MS = 1200
+    /** Upper bound for one full check, including registry lookups. */
+    const CHECK_TIMEOUT_MS = 45 * 1000
+    /** Upper bound for one plugin's version lookup, so one hang cannot hold the whole check. */
+    const LOOKUP_TIMEOUT_MS = 18 * 1000
     /** How many version listings are asked at once. */
-    const LOOKUP_CONCURRENCY = 3
+    const LOOKUP_CONCURRENCY = 4
+    /** How long a plain success message stays on screen. */
+    const SUCCESS_NOTICE_MS = 10000
+    /** How long the manual up-to-date message stays on screen. */
+    const UP_TO_DATE_NOTICE_MS = 6000
+    /** Offered automatic check intervals, in minutes. */
+    const INTERVAL_OPTIONS = [5, 10, 30, 60]
+    /** LocalStorage keys, all namespaced to this plugin. */
+    const SETTINGS_KEY = 'dsh-update-watch:settings:v1'
+    const DISMISSED_KEY = 'dsh-update-watch:dismissed:v1'
+    /** At most this many dismissed name@version entries are kept. */
+    const DISMISSED_LIMIT = 80
+
+    const DEFAULT_SETTINGS = Object.freeze({
+      autoCheck: true,
+      intervalMinutes: 10,
+      includePrereleases: false,
+    })
 
     const DICTIONARIES = {
       en: {
         title: 'Plugin updates available',
-        update: 'Update',
-        updating: 'Updating…',
-        updateAria: 'Update {name} to {version}',
-        updated: '{name} updated to {version}.',
-        updateRestart: '{name} updated to {version}. Restart DeepSeek Harness to finish.',
-        updateFailed: 'Could not update {name} to {version}.',
-        updateError: 'Could not update {name}: {message}',
-        updateNeedsApproval: 'Could not update {name} to {version}: pnpm needs build-script approval. Open Plugins to allow them and retry.',
+        titleIdle: 'Update watch',
+        countAria: 'Available updates: {count}',
+        checking: 'Checking npm…',
+        lastChecked: 'Checked at {time}',
+        checkNow: 'Check for updates now',
+        close: 'Dismiss update notice',
         openPlugins: 'Open Plugins',
         openPlugin: 'Open {name} in Plugins',
         dismiss: 'Dismiss',
-        close: 'Dismiss update notice',
+        update: 'Update',
+        updating: 'Updating…',
+        retry: 'Retry',
+        updateAll: 'Update all',
+        updatingAll: 'Updating {current} of {total}…',
+        updateAria: 'Update {name} to {version}',
+        approveBuilds: 'Allow build scripts and retry',
+        upToDate: 'All plugins are up to date.',
+        checkFailed: 'Could not check for updates: {message}',
+        updateDone: '{name} updated to {version}.',
+        updateRestart: '{name} updated to {version}. Restart DeepSeek Harness to finish.',
+        updateRefused: 'DeepSeek Harness refused the update of {name} to {version}.',
+        updateRemoveFailed: 'Could not remove {name} {from} before updating.',
+        updateKept: '{name} was not updated to {version}; {from} is still installed.',
+        updateRestored: '{name} could not be updated to {version}; {from} was restored.',
+        updateBroken: '{name} could not be updated to {version} and {from} could not be restored. Reinstall it from Plugins.',
+        updateNeedsApproval: '{name} could not finish updating to {version}: its build scripts need approval ({scripts}).',
+        updateUnknown: 'Lost track of the {name} update: {message}',
+        updateError: 'Could not update {name}: {message}',
+        updateAllDone: 'Plugins updated: {count}.',
+        updateAllPartial: 'Plugins updated: {count} of {total}.',
+        stepChecking: 'Checking npm for {version}…',
+        stepRemoving: 'Removing {version}…',
+        stepInstalling: 'Installing {version}…',
+        stepRestoring: 'Restoring {version}…',
+        settingsGroupTitle: 'Update watch',
+        settingsAuto: 'Check for plugin updates in the background',
+        settingsAutoDesc: 'Shows an Update notice when a plugin installed from npm has a newer version. Nothing installs without your click.',
+        settingsInterval: 'How often to check',
+        settingsIntervalDesc: 'Runs shortly after startup, on this interval, when the window regains focus, and when plugins change.',
+        settingsMinutes: '{count} min',
+        settingsPrerelease: 'Include prerelease versions',
+        settingsPrereleaseDesc: 'Offer the newest compatible prerelease when it is newer than the latest stable release.',
+        settingsCheckNow: 'Check now',
+        settingsCheckDesc: 'Ask npm for new versions immediately, even when automatic checks are off.',
+        settingsChecking: 'Checking…',
+        settingsIdle: 'Not checked yet.',
+        settingsFound: 'Available updates: {count}.',
+        settingsNone: 'All plugins are up to date.',
+        settingsFailed: 'Check failed: {message}',
+        settingsDismissed: 'Dismissed updates',
+        settingsDismissedDesc: 'Dismissed updates stay hidden until a newer version arrives. Hidden: {count}.',
+        settingsResetDismissed: 'Show dismissed updates again',
       },
       zh: {
         title: '有可用的插件更新',
-        update: '更新',
-        updating: '更新中…',
-        updateAria: '将 {name} 更新到 {version}',
-        updated: '{name} 已更新到 {version}。',
-        updateRestart: '{name} 已更新到 {version}，重启 DeepSeek Harness 后生效。',
-        updateFailed: '无法将 {name} 更新到 {version}。',
-        updateError: '无法更新 {name}：{message}',
-        updateNeedsApproval: '无法将 {name} 更新到 {version}：pnpm 需要构建脚本授权。请打开插件页允许后重试。',
+        titleIdle: '更新监视',
+        countAria: '可用更新：{count}',
+        checking: '正在检查 npm…',
+        lastChecked: '上次检查 {time}',
+        checkNow: '立即检查更新',
+        close: '关闭更新提示',
         openPlugins: '打开插件页',
         openPlugin: '在插件页打开 {name}',
-        dismiss: '忽略',
-        close: '关闭更新提示',
+        dismiss: '不再提示',
+        update: '更新',
+        updating: '更新中…',
+        retry: '重试',
+        updateAll: '全部更新',
+        updatingAll: '正在更新 {current}/{total}…',
+        updateAria: '将 {name} 更新到 {version}',
+        approveBuilds: '允许构建脚本并重试',
+        upToDate: '所有插件均已是最新版本。',
+        checkFailed: '无法检查更新：{message}',
+        updateDone: '{name} 已更新到 {version}。',
+        updateRestart: '{name} 已更新到 {version}，重启 DeepSeek Harness 后生效。',
+        updateRefused: 'DeepSeek Harness 拒绝了将 {name} 更新到 {version}。',
+        updateRemoveFailed: '更新前无法移除 {name} {from}。',
+        updateKept: '{name} 未能更新到 {version}，仍保留 {from}。',
+        updateRestored: '{name} 未能更新到 {version}，已恢复 {from}。',
+        updateBroken: '{name} 未能更新到 {version}，且无法恢复 {from}。请在插件页重新安装。',
+        updateNeedsApproval: '{name} 未能完成到 {version} 的更新：需要批准其构建脚本（{scripts}）。',
+        updateUnknown: '无法确定 {name} 的更新结果：{message}',
+        updateError: '无法更新 {name}：{message}',
+        updateAllDone: '已更新 {count} 个插件。',
+        updateAllPartial: '已更新 {count}/{total} 个插件。',
+        stepChecking: '正在向 npm 查询 {version}…',
+        stepRemoving: '正在移除 {version}…',
+        stepInstalling: '正在安装 {version}…',
+        stepRestoring: '正在恢复 {version}…',
+        settingsGroupTitle: '更新监视',
+        settingsAuto: '后台检查插件更新',
+        settingsAutoDesc: '当从 npm 安装的插件有新版本时显示更新提示；只有点击后才会安装。',
+        settingsInterval: '检查频率',
+        settingsIntervalDesc: '启动后、按此间隔、窗口重新获得焦点以及插件变化时检查。',
+        settingsMinutes: '{count} 分钟',
+        settingsPrerelease: '包含预发布版本',
+        settingsPrereleaseDesc: '当最新的兼容预发布版本高于稳定版时，提供该版本。',
+        settingsCheckNow: '立即检查',
+        settingsCheckDesc: '即使关闭自动检查，也立即向 npm 查询新版本。',
+        settingsChecking: '检查中…',
+        settingsIdle: '尚未检查。',
+        settingsFound: '可用更新：{count} 个。',
+        settingsNone: '所有插件均已是最新版本。',
+        settingsFailed: '检查失败：{message}',
+        settingsDismissed: '已忽略的更新',
+        settingsDismissedDesc: '已忽略的更新会保持隐藏，直到出现更新版本。已隐藏：{count} 个。',
+        settingsResetDismissed: '重新显示已忽略的更新',
       },
+    }
+
+    /** Read localStorage, or undefined when the browser denies it. */
+    function storageArea() {
+      try {
+        return typeof window !== 'undefined' && window.localStorage ? window.localStorage : undefined
+      } catch (_error) {
+        return undefined
+      }
+    }
+
+    function readJSON(key, fallback) {
+      const area = storageArea()
+      if (area === undefined) return fallback
+      try {
+        const raw = area.getItem(key)
+        return raw === null || raw === undefined ? fallback : JSON.parse(raw)
+      } catch (_error) {
+        return fallback
+      }
+    }
+
+    function writeJSON(key, value) {
+      const area = storageArea()
+      if (area === undefined) return
+      try {
+        area.setItem(key, JSON.stringify(value))
+      } catch (_error) {
+        // Quota or privacy-mode failures leave the in-memory state intact.
+      }
+    }
+
+    /** Coerce stored settings into the supported shape. */
+    function normalizeSettings(value) {
+      const settings = { ...DEFAULT_SETTINGS }
+      if (value !== null && typeof value === 'object') {
+        if (typeof value.autoCheck === 'boolean') settings.autoCheck = value.autoCheck
+        if (typeof value.intervalMinutes === 'number' && INTERVAL_OPTIONS.includes(value.intervalMinutes)) {
+          settings.intervalMinutes = value.intervalMinutes
+        }
+        if (typeof value.includePrereleases === 'boolean') settings.includePrereleases = value.includePrereleases
+      }
+      return settings
+    }
+
+    function readSettings() {
+      return normalizeSettings(readJSON(SETTINGS_KEY, undefined))
+    }
+
+    function sameSettings(left, right) {
+      return left.autoCheck === right.autoCheck
+        && left.intervalMinutes === right.intervalMinutes
+        && left.includePrereleases === right.includePrereleases
+    }
+
+    /** Read remembered dismissals as a plain name -> dismissed-version map. */
+    function readDismissed() {
+      const raw = readJSON(DISMISSED_KEY, {})
+      const dismissed = {}
+      if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [name, version] of Object.entries(raw)) {
+          if (typeof name === 'string' && typeof version === 'string') dismissed[name] = version
+        }
+      }
+      return dismissed
+    }
+
+    function sameDismissed(left, right) {
+      const leftKeys = Object.keys(left)
+      const rightKeys = Object.keys(right)
+      if (leftKeys.length !== rightKeys.length) return false
+      return leftKeys.every(key => left[key] === right[key])
+    }
+
+    function trimDismissed(dismissed) {
+      const entries = Object.entries(dismissed)
+      if (entries.length <= DISMISSED_LIMIT) return dismissed
+      return Object.fromEntries(entries.slice(entries.length - DISMISSED_LIMIT))
+    }
+
+    function errorMessage(error, fallback) {
+      if (error === undefined || error === null) return fallback === undefined ? 'unknown error' : fallback
+      if (typeof error === 'string') return error === '' ? (fallback === undefined ? 'unknown error' : fallback) : error
+      if (typeof error.message === 'string' && error.message !== '') return error.message
+      return String(error)
+    }
+
+    function truncate(text, max) {
+      if (typeof text !== 'string') return ''
+      const flat = text.replace(/\s+/g, ' ').trim()
+      return flat.length <= max ? flat : flat.slice(0, max - 1) + '…'
     }
 
     /** Whether a listed version can replace the installed copy (mirrors the Plugins page). */
     function installable(version) {
-      return version.bundle === true && version.incompatible === undefined
+      return version !== undefined && version !== null
+        && version.bundle === true
+        && version.incompatible === undefined
     }
 
     /** The newest version an update offers: bundle, compatible, stable and not deprecated. */
-    function updateCandidate(list) {
-      if (list.status !== 'listed') return undefined
-      return list.versions.find(version => installable(version) && version.deprecated === undefined && !version.prerelease)
+    function updateCandidate(list, includePrereleases) {
+      if (list === undefined || list === null || list.status !== 'listed' || !Array.isArray(list.versions)) return undefined
+      return list.versions.find(version =>
+        installable(version)
+        && version.deprecated === undefined
+        && (includePrereleases === true || !version.prerelease))
+    }
+
+    function failedChange(change) {
+      return change !== undefined && change !== null
+        && (change.application === 'failed' || change.application === 'cancelled')
+    }
+
+    /** The build scripts a failed target installation left pending, when retrying can fix it. */
+    function pendingUpdateBuilds(result) {
+      if (result === undefined || result === null || result.step !== 'install') return []
+      if (!failedChange(result.result)) return []
+      if (result.restore !== undefined && failedChange(result.restore)) return []
+      const builds = result.result.pendingBuilds
+      return Array.isArray(builds) ? builds.filter(entry => typeof entry === 'string' && entry !== '') : []
+    }
+
+    /** A short, readable failure detail from a ManagementError. */
+    function changeReason(change) {
+      if (change === undefined || change === null) return ''
+      const error = change.error
+      if (error === undefined || error === null || typeof error !== 'object') return ''
+      const code = typeof error.code === 'string' ? error.code : ''
+      const diagnostic = typeof error.diagnostic === 'string'
+        ? truncate(error.diagnostic.split('\n').find(line => line.trim() !== '') ?? '', 160)
+        : ''
+      if (code !== '' && diagnostic !== '') return code + ': ' + diagnostic
+      if (diagnostic !== '') return diagnostic
+      return code
+    }
+
+    /**
+     * Turn one Host update answer into the outcome the notice shows.
+     * @param result - the Host's PluginUpdateResult.
+     * @param item - the offered update (name, from, to).
+     * @returns tone, dictionary key/params, optional detail and the suggested action.
+     */
+    function outcomeOfUpdate(result, item) {
+      const name = item.name
+      const from = item.from
+      const to = item.to
+      if (result === undefined || result === null) {
+        return { tone: 'error', key: 'updateUnknown', params: { name, message: 'no answer' }, action: 'retry' }
+      }
+      const change = result.result
+      const reason = changeReason(change)
+      const withDetail = (outcome, detail) => detail === '' ? outcome : { ...outcome, detail }
+      if (result.step === 'check') {
+        return withDetail({ tone: 'error', key: 'updateRefused', params: { name, version: to }, action: 'retry' }, reason)
+      }
+      if (result.step === 'remove') {
+        return withDetail({ tone: 'error', key: 'updateRemoveFailed', params: { name, from }, action: 'retry' }, reason)
+      }
+      if (!failedChange(change)) {
+        if (change !== undefined && change !== null && change.application === 'restart-required') {
+          return { tone: 'warn', key: 'updateRestart', params: { name, version: to } }
+        }
+        return { tone: 'ok', key: 'updateDone', params: { name, version: to } }
+      }
+      const pendingBuilds = pendingUpdateBuilds(result)
+      if (pendingBuilds.length > 0) {
+        return {
+          tone: 'error',
+          key: 'updateNeedsApproval',
+          params: { name, version: to, scripts: pendingBuilds.join(', ') },
+          action: 'approve',
+          pendingBuilds,
+        }
+      }
+      if (result.restore === undefined) {
+        return withDetail({ tone: 'error', key: 'updateKept', params: { name, version: to, from }, action: 'retry' }, reason)
+      }
+      if (failedChange(result.restore)) {
+        return { tone: 'error', key: 'updateBroken', params: { name, version: to, from }, action: 'openPlugins' }
+      }
+      return withDetail({ tone: 'error', key: 'updateRestored', params: { name, version: to, from }, action: 'retry' }, reason)
+    }
+
+    /** The updates the notice shows, after remembered dismissals. */
+    function visibleUpdates(state) {
+      const dismissed = state.dismissed === undefined ? {} : state.dismissed
+      const muted = state.muted === undefined ? {} : state.muted
+      return state.updates.filter(item => dismissed[item.name] !== item.to
+        && muted[item.name + '@' + item.to] !== true)
+    }
+
+    function stepText(step, item, translate) {
+      switch (step) {
+        case 'checking': return translate('stepChecking', { version: item.to })
+        case 'removing': return translate('stepRemoving', { version: item.from })
+        case 'installing': return translate('stepInstalling', { version: item.to })
+        case 'restoring': return translate('stepRestoring', { version: item.from })
+        default: return ''
+      }
+    }
+
+    function newRequestId() {
+      try {
+        if (typeof crypto !== 'undefined' && crypto !== null && typeof crypto.randomUUID === 'function') {
+          return crypto.randomUUID()
+        }
+      } catch (_error) {
+        // Fall through to a local id.
+      }
+      return 'update-watch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
     }
 
     /**
      * Read every installed registry bundle and collect the newer versions.
+     * Per-bundle failures are isolated: they are reported in failedNames so
+     * the caller can keep a previously found update instead of dropping it.
      * @param manager - the Host pluginManager remote.
-     * @returns the updates, or null when the inventory read was refused.
+     * @param options - includePrereleases, an AbortSignal and the lookup concurrency.
+     * @returns updates, failedNames, targetVersions and did total checks.
      */
-    async function findUpdates(manager) {
+    async function findUpdates(manager, options) {
+      const settings = options === undefined || options === null ? {} : options
+      const includePrereleases = settings.includePrereleases === true
+      const signal = settings.signal
+      const concurrency = typeof settings.concurrency === 'number' && settings.concurrency > 0
+        ? Math.floor(settings.concurrency) : LOOKUP_CONCURRENCY
+      const lookupTimeoutMs = typeof settings.lookupTimeoutMs === 'number' && settings.lookupTimeoutMs > 0
+        ? settings.lookupTimeoutMs : LOOKUP_TIMEOUT_MS
       const answer = await manager.listBundles({})
-      if (!answer.ok) return null
-      const targets = answer.value.filter(bundle =>
-        bundle.installed && !bundle.official && bundle.update === 'registry' && typeof bundle.version === 'string')
-      const found = []
+      if (answer === undefined || answer === null || answer.ok !== true) {
+        const message = answer !== undefined && answer !== null && answer.error !== undefined && answer.error !== null
+          ? errorMessage(answer.error.message, 'bundle inventory unavailable')
+          : 'bundle inventory unavailable'
+        const error = new Error(message)
+        error.code = 'inventory'
+        throw error
+      }
+      const bundles = Array.isArray(answer.value) ? answer.value : []
+      const targets = bundles.filter(bundle =>
+        bundle !== undefined && bundle !== null
+        && bundle.installed === true
+        && bundle.official !== true
+        && bundle.update === 'registry'
+        && typeof bundle.version === 'string')
+      const targetVersions = {}
+      for (const bundle of targets) targetVersions[bundle.name] = bundle.version
+      const updates = []
+      const failedNames = []
       let next = 0
       const worker = async () => {
         for (;;) {
-          const index = next++
+          if (signal !== undefined && signal.aborted) {
+            const error = new Error('Update check aborted')
+            error.name = 'AbortError'
+            throw error
+          }
+          const index = next
+          next += 1
           if (index >= targets.length) return
           const bundle = targets[index]
-          const listed = await manager.listVersions(bundle.name, {})
-          if (!listed.ok) continue
-          const candidate = updateCandidate(listed.value)
-          if (candidate === undefined) continue
-          found.push({
-            name: bundle.name,
-            from: bundle.version,
-            to: candidate.version,
-            registry: listed.value.registry,
-          })
+          const lookupController = typeof AbortController === 'function' ? new AbortController() : undefined
+          let detachAbort
+          if (lookupController !== undefined && signal !== undefined) {
+            if (signal.aborted) {
+              lookupController.abort()
+            } else if (typeof signal.addEventListener === 'function') {
+              const onAbort = () => { lookupController.abort() }
+              signal.addEventListener('abort', onAbort, { once: true })
+              detachAbort = () => {
+                if (typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              }
+            }
+          }
+          const lookupSignal = lookupController !== undefined ? lookupController.signal : signal
+          try {
+            const listed = await raceTimeout(
+              manager.listVersions(bundle.name, {}, lookupSignal),
+              lookupTimeoutMs,
+              () => { if (lookupController !== undefined) lookupController.abort() },
+            )
+            if (signal !== undefined && signal.aborted) {
+              const error = new Error('Update check aborted')
+              error.name = 'AbortError'
+              throw error
+            }
+            if (listed === undefined || listed === null || listed.ok !== true) {
+              failedNames.push(bundle.name)
+              continue
+            }
+            const candidate = updateCandidate(listed.value, includePrereleases)
+            if (candidate === undefined || candidate.version === bundle.version) continue
+            updates.push({
+              name: bundle.name,
+              from: bundle.version,
+              to: candidate.version,
+              registry: listed.value !== undefined && listed.value !== null ? listed.value.registry : undefined,
+              title: bundle.meta !== undefined && bundle.meta !== null ? bundle.meta.title : undefined,
+            })
+          } catch (error) {
+            if (signal !== undefined && signal.aborted) throw error
+            failedNames.push(bundle.name)
+          } finally {
+            if (detachAbort !== undefined) detachAbort()
+          }
         }
       }
-      await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, targets.length) }, worker))
-      found.sort((left, right) => left.name.localeCompare(right.name))
-      return found
+      const workers = Array.from({ length: Math.min(concurrency, targets.length) }, () => worker())
+      await Promise.all(workers)
+      updates.sort((left, right) => left.name.localeCompare(right.name))
+      return { updates, failedNames, targetVersions, total: targets.length }
     }
 
-    const cardStyle = {
-      position: 'fixed',
-      right: 20,
-      bottom: 20,
-      zIndex: 1000,
-      width: 360,
-      maxWidth: 'calc(100vw - 32px)',
-      maxHeight: 'min(72vh, 560px)',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 10,
-      padding: '14px 14px 12px',
-      borderRadius: 'var(--dsw-radius-lg, 12px)',
-      border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.28))',
-      background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2, #ffffff))',
-      color: 'var(--dsw-alias-label-primary, #111827)',
-      boxShadow: '0 16px 40px rgba(0, 0, 0, 0.18)',
-      fontFamily: 'inherit',
-      fontSize: 13,
-      lineHeight: 1.4,
-      pointerEvents: 'auto',
-    }
-    const headerStyle = {
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
-    }
-    const titleStyle = {
-      fontSize: 13,
-      fontWeight: 600,
-      letterSpacing: '0.01em',
-      minWidth: 0,
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-    }
-    const listStyle = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8,
-      minHeight: 0,
-      flex: '1 1 auto',
-      overflowY: 'auto',
-      paddingRight: 2,
-    }
-    const rowStyle = {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10,
-      padding: '8px 10px',
-      borderRadius: 'var(--dsw-radius-md, 8px)',
-      background: 'var(--dsw-alias-bg-layer-1, rgba(127, 127, 127, 0.06))',
-      border: '1px solid var(--dsw-alias-border-l3, rgba(127, 127, 127, 0.18))',
-    }
-    const nameButtonStyle = {
-      display: 'block',
-      maxWidth: '100%',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
-      cursor: 'pointer',
-      padding: 0,
-      border: 'none',
-      background: 'none',
-      textAlign: 'left',
-      fontFamily: 'inherit',
-      lineHeight: 'inherit',
-      fontSize: 13,
-      fontWeight: 500,
-      color: 'var(--dsw-alias-label-primary, inherit)',
-    }
-    const metaStyle = {
-      fontSize: 12,
-      color: 'var(--dsw-alias-label-secondary, rgba(127, 127, 127, 0.95))',
-    }
-    const primaryButtonStyle = {
-      flex: 'none',
-      border: '1px solid transparent',
-      borderRadius: 'var(--dsw-radius-sm, 6px)',
-      padding: '5px 10px',
-      fontSize: 12,
-      fontWeight: 600,
-      color: 'var(--dsw-alias-label-primary-foreground, #ffffff)',
-      background: 'var(--dsw-alias-state-business-primary, #2F6BFF)',
-      cursor: 'pointer',
-    }
-    const ghostButtonStyle = {
-      border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.3))',
-      borderRadius: 'var(--dsw-radius-sm, 6px)',
-      padding: '5px 10px',
-      fontSize: 12,
-      color: 'var(--dsw-alias-label-secondary, inherit)',
-      background: 'transparent',
-      cursor: 'pointer',
-    }
-    const iconButtonStyle = {
-      width: 24,
-      height: 24,
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 0,
-      border: 'none',
-      background: 'none',
-      borderRadius: 6,
-      cursor: 'pointer',
-      fontSize: 16,
-      lineHeight: 1,
-      color: 'var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.9))',
-    }
-    const footerStyle = {
-      display: 'flex',
-      justifyContent: 'flex-end',
-      gap: 8,
+    /** Reject when a promise misses its deadline, clearing the timer either way. */
+    function raceTimeout(promise, timeoutMs, onTimeout) {
+      let timer
+      const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+          try {
+            if (typeof onTimeout === 'function') onTimeout()
+          } catch (_error) { /* The request may already be settled. */ }
+          reject(new Error('Version lookup timed out'))
+        }, timeoutMs)
+      })
+      return Promise.race([promise, timeout]).finally(() => { clearTimeout(timer) })
     }
 
-    /** Hover and focus-visible rules; rendered with the notice so unmounting removes them. */
-    const RUNTIME_CSS = `
-.dsh-update-watch-name:hover { text-decoration: underline; }
-.dsh-update-watch-primary:hover { filter: brightness(1.06); }
-.dsh-update-watch-ghost:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
-.dsh-update-watch-name:focus-visible,
-.dsh-update-watch-primary:focus-visible,
-.dsh-update-watch-ghost:focus-visible,
-.dsh-update-watch-icon:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, #2F6BFF);
-  outline-offset: 2px;
-}
-`
+    async function checkWithTimeout(manager, options, timeoutMs, externalController) {
+      const controller = externalController !== undefined
+        ? externalController
+        : typeof AbortController === 'function' ? new AbortController() : undefined
+      let timer
+      const work = findUpdates(manager, {
+        ...options,
+        ...controller === undefined ? {} : { signal: controller.signal },
+      })
+      const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+          if (controller !== undefined) controller.abort()
+          reject(new Error('Timed out asking npm for plugin versions'))
+        }, timeoutMs)
+      })
+      try {
+        return await Promise.race([work, timeout])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    /**
+     * One controller owns the background check loop, the offered updates, the
+     * update in flight and the persisted settings; both the notice and the
+     * Settings card read and drive it, so they always agree.
+     */
+    function createWatchController(ctx) {
+      function getManager() {
+        try {
+          const remote = ctx.remote
+          return remote === undefined || remote === null ? undefined : remote.pluginManager
+        } catch (_error) {
+          return undefined
+        }
+      }
+
+      let state = {
+        updates: [],
+        rows: {},
+        notice: null,
+        settings: readSettings(),
+        dismissed: readDismissed(),
+        muted: {},
+        checking: false,
+        lastCheckedAt: null,
+        checkError: null,
+        busy: null,
+        batch: null,
+      }
+      const listeners = new Set()
+      let disposed = false
+      let started = false
+      let cleanup
+      let inFlight = false
+      let queuedCheck
+      let checkRunId = 0
+      let lastCheckStartedAt = 0
+      let intervalTimer
+      let startupTimer
+      let followupTimer
+      let noticeTimer
+      let changeTimer
+      let pendingAfterBatch
+      let activeCheckAbort
+      const activeRequests = new Map()
+      /** Recently finished names -> target version, so a stale inventory read cannot re-add them. */
+      const recentlyUpdated = new Map()
+
+      function getState() { return state }
+
+      function subscribe(listener) {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      }
+
+      function setState(patch) {
+        if (disposed) return
+        state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }
+        for (const listener of [...listeners]) {
+          try { listener() } catch (_error) { /* A broken listener must not stop others. */ }
+        }
+      }
+
+      function clearNoticeTimer() {
+        if (noticeTimer !== undefined) { clearTimeout(noticeTimer); noticeTimer = undefined }
+      }
+
+      function setNotice(notice, autoDismissMs) {
+        clearNoticeTimer()
+        setState({ notice })
+        if (notice !== null && typeof autoDismissMs === 'number' && autoDismissMs > 0) {
+          noticeTimer = setTimeout(() => {
+            noticeTimer = undefined
+            if (!disposed) setState({ notice: null })
+          }, autoDismissMs)
+        }
+      }
+
+      function scheduleFollowupCheck(delayMs, options) {
+        if (disposed) return
+        if (state.batch !== null) {
+          pendingAfterBatch = options
+          return
+        }
+        if (followupTimer !== undefined) clearTimeout(followupTimer)
+        followupTimer = setTimeout(() => {
+          followupTimer = undefined
+          if (!disposed) void runCheck(options)
+        }, Math.max(0, delayMs))
+      }
+
+      function rescheduleInterval() {
+        if (intervalTimer !== undefined) {
+          clearInterval(intervalTimer)
+          intervalTimer = undefined
+        }
+        if (disposed || !started || !state.settings.autoCheck) return
+        intervalTimer = setInterval(() => {
+          if (!disposed) void runCheck({ reason: 'interval' })
+        }, state.settings.intervalMinutes * 60 * 1000)
+      }
+
+      function syncSettingsFromStore() {
+        const next = readSettings()
+        if (sameSettings(state.settings, next)) return
+        setState({ settings: next })
+        rescheduleInterval()
+      }
+
+      function syncDismissedFromStore() {
+        const next = readDismissed()
+        if (sameDismissed(state.dismissed, next)) return
+        setState({ dismissed: next })
+      }
+
+      function onUpdateState(progress) {
+        if (disposed || progress === undefined || progress === null || typeof progress.requestId !== 'string') return
+        const name = activeRequests.get(progress.requestId)
+        if (name === undefined) return
+        const row = state.rows[name]
+        if (row === undefined || row.phase !== 'running') return
+        const step = typeof progress.step === 'string' ? progress.step : ''
+        if (step === '' || row.steps.includes(step)) return
+        setState({ rows: { ...state.rows, [name]: { ...row, steps: [...row.steps, step] } } })
+      }
+
+      function applyCheckResult(result) {
+        const now = Date.now()
+        for (const [name, entry] of recentlyUpdated) {
+          if (now - entry.at > 15000) recentlyUpdated.delete(name)
+        }
+        const fresh = Array.isArray(result.updates)
+          ? result.updates.filter(entry => {
+            const recent = recentlyUpdated.get(entry.name)
+            return recent === undefined || recent.to !== entry.to
+          })
+          : []
+        const next = fresh
+        const failedNames = Array.isArray(result.failedNames) ? result.failedNames : []
+        const targetVersions = result.targetVersions === undefined ? {} : result.targetVersions
+        for (const previous of state.updates) {
+          if (next.some(entry => entry.name === previous.name)) continue
+          if (failedNames.includes(previous.name) && targetVersions[previous.name] === previous.from) {
+            next.push(previous)
+          }
+        }
+        next.sort((left, right) => left.name.localeCompare(right.name))
+        const rows = {}
+        for (const item of next) {
+          const row = state.rows[item.name]
+          if (row !== undefined && row.target !== undefined
+            && row.target.from === item.from && row.target.to === item.to) rows[item.name] = row
+        }
+        setState({ updates: next, rows })
+      }
+
+      /** Abandon an in-flight check without applying its answer. */
+      function cancelCheck() {
+        if (activeCheckAbort !== undefined) { activeCheckAbort.abort(); activeCheckAbort = undefined }
+        checkRunId += 1
+        inFlight = false
+        queuedCheck = undefined
+        if (!disposed) setState({ checking: false })
+      }
+
+      async function runCheck(options) {
+        if (disposed) return
+        const opts = options === undefined || options === null ? {} : options
+        const force = opts.force === true
+        const reason = typeof opts.reason === 'string' ? opts.reason : 'auto'
+        if (!force && !state.settings.autoCheck) return
+        if (state.busy !== null || state.batch !== null) return
+        if (inFlight) {
+          if (force) queuedCheck = { ...opts, force: true }
+          return
+        }
+        const now = Date.now()
+        const gap = reason === 'focus' ? FOCUS_MIN_GAP_MS : reason === 'change' ? CHANGE_MIN_GAP_MS : 0
+        if (!force && gap > 0 && now - lastCheckStartedAt < gap) {
+          scheduleFollowupCheck(gap - (now - lastCheckStartedAt), { reason })
+          return
+        }
+        const manager = getManager()
+        if (manager === undefined || typeof manager.listBundles !== 'function' || typeof manager.listVersions !== 'function') {
+          if (reason === 'manual') {
+            const message = 'plugin manager unavailable'
+            setState({ checkError: message, lastCheckedAt: Date.now() })
+            setNotice({ tone: 'error', key: 'checkFailed', params: { message } }, 0)
+          }
+          return
+        }
+        inFlight = true
+        lastCheckStartedAt = now
+        const runId = checkRunId + 1
+        checkRunId = runId
+        const abort = typeof AbortController === 'function' ? new AbortController() : undefined
+        activeCheckAbort = abort
+        setState({ checking: true })
+        try {
+          const result = await checkWithTimeout(
+            manager,
+            { includePrereleases: state.settings.includePrereleases },
+            CHECK_TIMEOUT_MS,
+            abort,
+          )
+          if (disposed || runId !== checkRunId) return
+          applyCheckResult(result)
+          setState({ checking: false, checkError: null, lastCheckedAt: Date.now() })
+          if (reason === 'manual') {
+            if (state.updates.length === 0) setNotice({ tone: 'ok', key: 'upToDate' }, UP_TO_DATE_NOTICE_MS)
+            else if (state.notice !== null && state.notice.key === 'upToDate') setNotice(null)
+          }
+        } catch (error) {
+          if (disposed || runId !== checkRunId) return
+          const message = errorMessage(error)
+          setState({ checking: false, checkError: message, lastCheckedAt: Date.now() })
+          if (reason === 'manual') setNotice({ tone: 'error', key: 'checkFailed', params: { message } }, 0)
+        } finally {
+          if (runId === checkRunId) {
+            inFlight = false
+            activeCheckAbort = undefined
+            const queued = queuedCheck
+            queuedCheck = undefined
+            if (queued !== undefined && !disposed) {
+              setTimeout(() => { if (!disposed) void runCheck(queued) }, 0)
+            }
+          }
+        }
+      }
+
+      function checkNow() {
+        return runCheck({ force: true, reason: 'manual' })
+      }
+
+      async function runUpdate(item, approvedBuilds) {
+        if (disposed || state.busy !== null) return { ok: false, skipped: true }
+        const manager = getManager()
+        const target = { from: item.from, to: item.to }
+        if (manager === undefined || typeof manager.updateBundle !== 'function') {
+          const outcome = {
+            tone: 'error',
+            key: 'updateError',
+            params: { name: item.name, message: 'plugin manager unavailable' },
+            action: 'retry',
+          }
+          setState({ rows: { ...state.rows, [item.name]: { phase: 'error', target, steps: [], outcome } } })
+          return { ok: false, outcome }
+        }
+        cancelCheck()
+        const requestId = newRequestId()
+        activeRequests.set(requestId, item.name)
+        clearNoticeTimer()
+        setState({
+          busy: item.name,
+          notice: null,
+          rows: { ...state.rows, [item.name]: { phase: 'running', target, steps: [], requestId } },
+        })
+        let answer
+        let failure
+        try {
+          const args = { registry: item.registry, requestId }
+          if (Array.isArray(approvedBuilds) && approvedBuilds.length > 0) args.approvedBuilds = [...approvedBuilds]
+          answer = await manager.updateBundle(item.name, item.to, args)
+        } catch (error) {
+          failure = error
+        }
+        activeRequests.delete(requestId)
+        if (disposed) return { ok: false, skipped: true }
+        const currentRow = state.rows[item.name]
+        const steps = currentRow === undefined || !Array.isArray(currentRow.steps) ? [] : currentRow.steps
+        if (failure !== undefined || answer === undefined || answer === null) {
+          const outcome = {
+            tone: 'error',
+            key: 'updateUnknown',
+            params: { name: item.name, message: errorMessage(failure, 'no response') },
+            action: 'retry',
+          }
+          setState({ busy: null, rows: { ...state.rows, [item.name]: { phase: 'error', target, steps, outcome } } })
+          scheduleFollowupCheck(1500, { force: true, reason: 'after-update' })
+          return { ok: false, outcome }
+        }
+        if (answer.ok !== true) {
+          const message = answer.error !== undefined && answer.error !== null && typeof answer.error.message === 'string'
+            ? answer.error.message : 'unknown error'
+          const outcome = {
+            tone: 'error',
+            key: 'updateError',
+            params: { name: item.name, message },
+            action: 'retry',
+          }
+          setState({ busy: null, rows: { ...state.rows, [item.name]: { phase: 'error', target, steps, outcome } } })
+          scheduleFollowupCheck(1500, { force: true, reason: 'after-update' })
+          return { ok: false, outcome }
+        }
+        const result = answer.value
+        const outcome = outcomeOfUpdate(result, item)
+        const installed = result !== undefined && result !== null
+          && result.step === 'install' && !failedChange(result.result)
+        if (installed) {
+          const rows = omitRow(state.rows, item.name)
+          const updates = state.updates.filter(entry => entry.name !== item.name)
+          const sticky = outcome.key === 'updateRestart'
+          recentlyUpdated.set(item.name, { to: item.to, at: Date.now() })
+          setState({ busy: null, updates, rows })
+          setNotice({ tone: outcome.tone, key: outcome.key, params: outcome.params }, sticky ? 0 : SUCCESS_NOTICE_MS)
+          scheduleFollowupCheck(800, { force: true, reason: 'after-update' })
+          return { ok: true, outcome }
+        }
+        const pendingBuilds = Array.isArray(outcome.pendingBuilds) ? outcome.pendingBuilds : []
+        const phase = pendingBuilds.length > 0 ? 'approval' : 'error'
+        setState({ busy: null, rows: { ...state.rows, [item.name]: { phase, target, steps, outcome, pendingBuilds } } })
+        if (outcome.key === 'updateBroken') setNotice({ tone: 'error', key: 'updateBroken', params: outcome.params }, 0)
+        scheduleFollowupCheck(1500, { force: true, reason: 'after-update' })
+        return { ok: false, outcome }
+      }
+
+      function omitRow(rows, name) {
+        const next = {}
+        for (const [key, value] of Object.entries(rows)) if (key !== name) next[key] = value
+        return next
+      }
+
+      function update(name) {
+        if (state.busy !== null || state.batch !== null) return Promise.resolve({ ok: false, skipped: true })
+        const item = state.updates.find(entry => entry.name === name)
+        if (item === undefined) return Promise.resolve({ ok: false, skipped: true })
+        return runUpdate(item)
+      }
+
+      function approveBuilds(name) {
+        if (state.busy !== null || state.batch !== null) return Promise.resolve({ ok: false, skipped: true })
+        const item = state.updates.find(entry => entry.name === name)
+        const row = state.rows[name]
+        if (item === undefined || row === undefined || row.phase !== 'approval') {
+          return Promise.resolve({ ok: false, skipped: true })
+        }
+        const pending = Array.isArray(row.pendingBuilds) ? row.pendingBuilds : []
+        if (pending.length === 0) return update(name)
+        return runUpdate(item, pending)
+      }
+
+      async function updateAll() {
+        if (disposed || state.busy !== null || state.batch !== null) return
+        const targets = visibleUpdates(state).filter(item => state.rows[item.name] === undefined)
+        const total = targets.length
+        if (total === 0) return
+        setState({ batch: { total, current: 0, name: null } })
+        let completed = 0
+        let stopped = false
+        for (let index = 0; index < targets.length; index += 1) {
+          if (disposed) return
+          const target = targets[index]
+          const item = state.updates.find(entry => entry.name === target.name && entry.to === target.to)
+          if (item === undefined) continue
+          setState({ batch: { total, current: index + 1, name: item.name } })
+          const result = await runUpdate(item)
+          if (disposed) return
+          if (result.ok) {
+            completed += 1
+            continue
+          }
+          stopped = true
+          break
+        }
+        if (disposed) return
+        setState({ batch: null })
+        const deferred = pendingAfterBatch
+        pendingAfterBatch = undefined
+        if (completed > 0 || stopped) {
+          const allDone = !stopped && completed === total
+          setNotice({
+            tone: allDone ? 'ok' : 'warn',
+            key: allDone ? 'updateAllDone' : 'updateAllPartial',
+            params: { count: String(completed), total: String(total) },
+          }, allDone ? SUCCESS_NOTICE_MS : 0)
+        } else {
+          setNotice({ tone: 'ok', key: 'upToDate' }, UP_TO_DATE_NOTICE_MS)
+        }
+        if (deferred !== undefined) scheduleFollowupCheck(0, deferred)
+      }
+
+      function dismissAll() {
+        if (state.busy !== null || state.batch !== null) return
+        const nextDismissed = { ...state.dismissed }
+        const nextMuted = { ...state.muted }
+        for (const item of state.updates) {
+          const row = state.rows[item.name]
+          const attention = row !== undefined && (row.phase === 'approval' || row.phase === 'error')
+          if (attention) nextMuted[item.name + '@' + item.to] = true
+          else nextDismissed[item.name] = item.to
+        }
+        const trimmed = trimDismissed(nextDismissed)
+        writeJSON(DISMISSED_KEY, trimmed)
+        clearNoticeTimer()
+        setState({ dismissed: trimmed, muted: nextMuted, notice: null, checkError: null })
+      }
+
+      function resetDismissed() {
+        writeJSON(DISMISSED_KEY, {})
+        setState({ dismissed: {}, muted: {} })
+      }
+
+      function updateSettings(patch) {
+        if (patch === undefined || patch === null || typeof patch !== 'object') return
+        const before = state.settings
+        const next = { ...before }
+        if (typeof patch.autoCheck === 'boolean') next.autoCheck = patch.autoCheck
+        if (typeof patch.intervalMinutes === 'number' && INTERVAL_OPTIONS.includes(patch.intervalMinutes)) {
+          next.intervalMinutes = patch.intervalMinutes
+        }
+        if (typeof patch.includePrereleases === 'boolean') next.includePrereleases = patch.includePrereleases
+        if (sameSettings(before, next)) return
+        writeJSON(SETTINGS_KEY, next)
+        setState({ settings: next })
+        rescheduleInterval()
+        const autoEnabled = next.autoCheck && !before.autoCheck
+        const prereleaseChanged = next.includePrereleases !== before.includePrereleases
+        if (next.autoCheck && (autoEnabled || prereleaseChanged)) {
+          scheduleFollowupCheck(150, { force: true, reason: 'settings' })
+        }
+      }
+
+      function openPlugins() {
+        try {
+          const navigation = typeof ctx.get === 'function' ? ctx.get('pluginNavigation') : undefined
+          if (navigation !== undefined && navigation !== null && typeof navigation.openList === 'function') {
+            navigation.openList()
+            return
+          }
+        } catch (_error) { /* Fall through to the layout service. */ }
+        try {
+          const layout = typeof ctx.get === 'function' ? ctx.get('layout') : undefined
+          if (layout !== undefined && layout !== null && typeof layout.selectPanel === 'function') {
+            layout.selectPanel('plugins')
+          }
+        } catch (_error) { /* Navigation is optional. */ }
+      }
+
+      function openBundle(name) {
+        try {
+          const navigation = typeof ctx.get === 'function' ? ctx.get('pluginNavigation') : undefined
+          if (navigation !== undefined && navigation !== null && typeof navigation.openBundle === 'function') {
+            navigation.openBundle(name)
+            return
+          }
+        } catch (_error) { /* Fall through to the list. */ }
+        openPlugins()
+      }
+
+      function start() {
+        if (cleanup !== undefined) return cleanup
+        if (disposed) return () => {}
+        started = true
+        const teardowns = []
+        const win = typeof window !== 'undefined' ? window : undefined
+        const doc = typeof document !== 'undefined' ? document : undefined
+        try {
+          const remote = ctx.remote
+          if (remote !== undefined && remote !== null && typeof remote.$on === 'function') {
+            const offChanged = remote.$on('plugin-manager/changed', () => {
+              if (changeTimer !== undefined) clearTimeout(changeTimer)
+              changeTimer = setTimeout(() => {
+                changeTimer = undefined
+                if (!disposed) void runCheck({ reason: 'change' })
+              }, CHANGE_DEBOUNCE_MS)
+            })
+            if (typeof offChanged === 'function') teardowns.push(offChanged)
+            const offState = remote.$on('plugin-manager/update-state', progress => { onUpdateState(progress) })
+            if (typeof offState === 'function') teardowns.push(offState)
+          }
+        } catch (_error) {
+          // Forwarded events are optional; timers and focus checks still run.
+        }
+        const onFocusOrVisible = () => {
+          if (doc !== undefined && doc.visibilityState !== 'visible') return
+          void runCheck({ reason: 'focus' })
+        }
+        const onOnline = () => { void runCheck({ reason: 'focus' }) }
+        const onStorage = event => {
+          if (event === undefined || event === null) return
+          if (event.key === SETTINGS_KEY) syncSettingsFromStore()
+          else if (event.key === DISMISSED_KEY) syncDismissedFromStore()
+        }
+        if (win !== undefined && typeof win.addEventListener === 'function') {
+          win.addEventListener('focus', onFocusOrVisible)
+          win.addEventListener('online', onOnline)
+          win.addEventListener('storage', onStorage)
+          teardowns.push(() => {
+            win.removeEventListener('focus', onFocusOrVisible)
+            win.removeEventListener('online', onOnline)
+            win.removeEventListener('storage', onStorage)
+          })
+        }
+        if (doc !== undefined && typeof doc.addEventListener === 'function') {
+          doc.addEventListener('visibilitychange', onFocusOrVisible)
+          teardowns.push(() => { doc.removeEventListener('visibilitychange', onFocusOrVisible) })
+        }
+        if (state.settings.autoCheck) {
+          startupTimer = setTimeout(() => {
+            startupTimer = undefined
+            if (!disposed) void runCheck({ reason: 'startup' })
+          }, STARTUP_DELAY_MS)
+        }
+        rescheduleInterval()
+        cleanup = () => {
+          if (disposed) return
+          disposed = true
+          for (const teardown of teardowns) {
+            try { if (typeof teardown === 'function') teardown() } catch (_error) { /* Already gone. */ }
+          }
+          if (activeCheckAbort !== undefined) {
+            try { activeCheckAbort.abort() } catch (_error) { /* Already aborted. */ }
+          }
+          if (intervalTimer !== undefined) clearInterval(intervalTimer)
+          if (startupTimer !== undefined) clearTimeout(startupTimer)
+          if (followupTimer !== undefined) clearTimeout(followupTimer)
+          if (noticeTimer !== undefined) clearTimeout(noticeTimer)
+          if (changeTimer !== undefined) clearTimeout(changeTimer)
+          intervalTimer = undefined
+          startupTimer = undefined
+          followupTimer = undefined
+          noticeTimer = undefined
+          changeTimer = undefined
+          inFlight = false
+          queuedCheck = undefined
+          activeCheckAbort = undefined
+          checkRunId += 1
+          activeRequests.clear()
+          recentlyUpdated.clear()
+          listeners.clear()
+        }
+        return cleanup
+      }
+
+      function dispose() {
+        if (cleanup !== undefined) { cleanup(); return }
+        disposed = true
+        if (activeCheckAbort !== undefined) {
+          try { activeCheckAbort.abort() } catch (_error) { /* Already aborted. */ }
+        }
+        if (intervalTimer !== undefined) clearInterval(intervalTimer)
+        if (startupTimer !== undefined) clearTimeout(startupTimer)
+        if (followupTimer !== undefined) clearTimeout(followupTimer)
+        if (noticeTimer !== undefined) clearTimeout(noticeTimer)
+        if (changeTimer !== undefined) clearTimeout(changeTimer)
+        intervalTimer = undefined
+        startupTimer = undefined
+        followupTimer = undefined
+        noticeTimer = undefined
+        changeTimer = undefined
+        inFlight = false
+        queuedCheck = undefined
+        activeCheckAbort = undefined
+        checkRunId += 1
+        activeRequests.clear()
+        recentlyUpdated.clear()
+        listeners.clear()
+      }
+
+      return {
+        getState,
+        subscribe,
+        start,
+        dispose,
+        checkNow,
+        update,
+        retry: update,
+        approveBuilds,
+        updateAll,
+        dismissAll,
+        resetDismissed,
+        updateSettings,
+        openPlugins,
+        openBundle,
+      }
+    }
+
+    /** Hover, focus and responsive rules; rendered with the notice so unmounting removes them. */
+    const RUNTIME_CSS = [
+      '.uw-card{position:fixed;right:20px;bottom:20px;z-index:1000;width:380px;max-width:calc(100vw - 32px);',
+      'max-height:min(74vh,600px);display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;',
+      'border-radius:var(--dsw-radius-lg,12px);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));',
+      'background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-2,#fff));',
+      'color:var(--dsw-alias-label-primary,#111827);box-shadow:var(--dsw-elevation-prominent,0 16px 40px rgba(0,0,0,.18));',
+      'font-family:inherit;font-size:13px;line-height:1.4;pointer-events:auto;box-sizing:border-box;',
+      'animation:uw-in .16s ease-out}',
+      '@keyframes uw-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+      '@keyframes uw-rotate{to{transform:rotate(360deg)}}',
+      '@media (prefers-reduced-motion:reduce){.uw-card{animation:none}.uw-spin,.uw-spinner{animation:none}}',
+      '.uw-card *{box-sizing:border-box}',
+      '.uw-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}',
+      '.uw-heading{display:flex;align-items:center;gap:8px;min-width:0}',
+      '.uw-icon{display:inline-flex;width:20px;height:20px;flex:none;align-items:center;justify-content:center;color:var(--dsw-alias-state-business-primary,#2F6BFF)}',
+      '.uw-title{font-size:13px;font-weight:600;letter-spacing:.01em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.uw-count{flex:none;min-width:20px;height:20px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;',
+      'font-size:11px;font-weight:600;color:var(--dsw-alias-state-business-primary,#2F6BFF);',
+      'background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2F6BFF) 14%,transparent)}',
+      '.uw-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,rgba(127,127,127,.9));margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.uw-header-actions{display:flex;align-items:center;gap:2px;flex:none}',
+      '.uw-iconbtn{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:none;border-radius:6px;',
+      'cursor:pointer;color:var(--dsw-alias-label-tertiary,rgba(127,127,127,.9));font:inherit;font-size:16px;line-height:1}',
+      '.uw-iconbtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}',
+      '.uw-iconbtn:disabled{opacity:.45;cursor:default}',
+      '.uw-spin{animation:uw-rotate .9s linear infinite}',
+      '.uw-list{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1 1 auto;overflow-y:auto;padding-right:2px}',
+      '.uw-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:9px 10px;',
+      'border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1,rgba(127,127,127,.06));',
+      'border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.18))}',
+      '.uw-row-main{min-width:0;display:flex;flex-direction:column;gap:1px}',
+      '.uw-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:0;border:0;background:none;text-align:left;',
+      'font-family:inherit;line-height:1.35;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}',
+      '.uw-name:hover{text-decoration:underline}',
+      '.uw-pkg{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-tertiary,rgba(127,127,127,.9));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.uw-version{display:flex;align-items:center;gap:5px;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary,rgba(100,100,100,.95));',
+      'font-variant-numeric:tabular-nums}',
+      '.uw-arrow{color:var(--dsw-alias-label-tertiary,rgba(127,127,127,.9))}',
+      '.uw-to{font-weight:600;color:var(--dsw-alias-label-primary,inherit)}',
+      '.uw-row-action{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:none}',
+      '.uw-primary{flex:none;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);padding:5px 10px;min-height:28px;font:inherit;font-size:12px;',
+      'font-weight:600;color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-state-business-primary,#2F6BFF);cursor:pointer;white-space:nowrap}',
+      '.uw-primary:hover:not(:disabled){filter:brightness(1.06)}',
+      '.uw-primary:disabled{opacity:.5;cursor:default;filter:none}',
+      '.uw-ghost{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:var(--dsw-radius-sm,6px);padding:5px 10px;min-height:28px;font:inherit;font-size:12px;',
+      'color:var(--dsw-alias-label-secondary,inherit);background:transparent;cursor:pointer;white-space:nowrap}',
+      '.uw-ghost:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
+      '.uw-ghost:disabled{opacity:.5;cursor:default}',
+      '.uw-updating{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}',
+      '.uw-spinner{width:12px;height:12px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;animation:uw-rotate .8s linear infinite;flex:none}',
+      '.uw-row-message{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;',
+      'font-size:12px;line-height:1.45;color:var(--dsw-alias-state-error-primary,#dc2626);overflow-wrap:anywhere}',
+      '.uw-step{grid-column:1 / -1;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit)}',
+      '.uw-notice{font-size:12px;line-height:1.45;padding:0 2px;overflow-wrap:anywhere}',
+      '.uw-notice[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#15803d)}',
+      '.uw-notice[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+      '.uw-notice[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#dc2626)}',
+      '.uw-notice[data-tone="info"]{color:var(--dsw-alias-label-secondary,inherit)}',
+      '.uw-check-error{font-size:11px;line-height:1.4;padding:0 2px;color:var(--dsw-alias-state-warn-primary,#b45309);overflow-wrap:anywhere}',
+      '.uw-footer{display:flex;align-items:center;gap:8px}',
+      '.uw-spacer{flex:1 1 auto}',
+      '.uw-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}',
+      '.uw-name:focus-visible,.uw-primary:focus-visible,.uw-ghost:focus-visible,.uw-iconbtn:focus-visible{',
+      'outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:2px}',
+      '@media (max-width:600px){.uw-card{left:12px;right:12px;bottom:12px;width:auto;max-height:min(78vh,600px)}}',
+    ].join('')
+
+    /** Settings card styles; the Settings page keeps its own card padding. */
+    const SETTINGS_CSS = [
+      '.uw-settings{display:flex;flex-direction:column}',
+      '.uw-settings-row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:14px 0;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+      '.uw-settings-row:last-child{border-bottom:none}',
+      '.uw-settings-text{flex:1;min-width:0}',
+      '.uw-settings-title{font-size:14px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-primary)}',
+      '.uw-settings-desc{margin-top:3px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+      '.uw-settings-desc[data-tone="error"]{color:var(--dsw-alias-state-error-primary)}',
+      '.uw-settings-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-md);',
+      'background:var(--dsw-alias-interactive-bg-hover);flex:none}',
+      '.uw-settings-segbtn{height:26px;padding:0 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;',
+      'color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:26px;cursor:pointer;white-space:nowrap}',
+      '.uw-settings-segbtn:hover:not(:disabled){color:var(--dsw-alias-label-primary)}',
+      '.uw-settings-segbtn[data-active="true"]{background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-settings-card-fill,#fff));',
+      'color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08)}',
+      '.uw-settings-segbtn:disabled{opacity:.45;cursor:default}',
+      '.uw-settings-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;',
+      'background:var(--dsw-alias-border-l2);cursor:pointer;transition:background-color .15s ease}',
+      '.uw-settings-switch[aria-checked="true"]{background:var(--dsw-alias-state-business-primary)}',
+      '.uw-settings-switchthumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;',
+      'background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .15s ease}',
+      '.uw-settings-switch[aria-checked="true"] .uw-settings-switchthumb{transform:translateX(16px)}',
+      '.uw-settings-action{flex:none;display:flex;align-items:center;gap:8px}',
+      '.uw-settings-action .uw-primary{flex:none;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);padding:5px 10px;min-height:28px;',
+      'font:inherit;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary-foreground,#fff);',
+      'background:var(--dsw-alias-state-business-primary,#2F6BFF);cursor:pointer;white-space:nowrap}',
+      '.uw-settings-action .uw-primary:hover:not(:disabled){filter:brightness(1.06)}',
+      '.uw-settings-action .uw-primary:disabled{opacity:.5;cursor:default;filter:none}',
+      '.uw-settings-action .uw-ghost{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:var(--dsw-radius-sm,6px);',
+      'padding:5px 10px;min-height:28px;font:inherit;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);',
+      'background:transparent;cursor:pointer;white-space:nowrap}',
+      '.uw-settings-action .uw-ghost:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
+      '.uw-settings-segbtn:focus-visible,.uw-settings-switch:focus-visible,.uw-settings-action .uw-primary:focus-visible,.uw-settings-action .uw-ghost:focus-visible{',
+      'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}',
+      '@media (prefers-reduced-motion:reduce){.uw-settings-switch,.uw-settings-switchthumb{transition:none}}',
+    ].join('')
+
+    /** Suscribe a component to the shared controller state. */
+    function useControllerState(controller) {
+      const [snapshot, setSnapshot] = useState(() => controller.getState())
+      useEffect(() => {
+        setSnapshot(controller.getState())
+        return controller.subscribe(() => setSnapshot(controller.getState()))
+      }, [controller])
+      return snapshot
+    }
+
+    function formatCheckedTime(timestamp) {
+      const date = new Date(timestamp)
+      const pad = value => String(value).padStart(2, '0')
+      return pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function outcomeMessage(outcome, translate) {
+      const base = translate(outcome.key, outcome.params === undefined ? {} : outcome.params)
+      return outcome.detail === undefined || outcome.detail === '' ? base : base + ' (' + outcome.detail + ')'
+    }
+
+    function UpdateIcon() {
+      return h('svg', { viewBox: '0 0 36 36', width: 18, height: 18, fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M27.3 11.9A11 11 0 0 0 7.4 15.2', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round' }),
+        h('path', { d: 'M7.1 9.8v5.6h5.6', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M8.7 24.1A11 11 0 0 0 28.6 20.8', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round' }),
+        h('path', { d: 'M28.9 26.2v-5.6h-5.6', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+
+    function RefreshIcon(props) {
+      return h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', 'aria-hidden': true, className: props !== undefined && props.spin === true ? 'uw-spin' : undefined },
+        h('path', { d: 'M20 12a8 8 0 1 1-2.34-5.66', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' }),
+        h('path', { d: 'M20 4v5h-5', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+
+    function SettingsSwitch(props) {
+      return h('button', {
+        type: 'button', role: 'switch', className: 'uw-settings-switch',
+        'aria-checked': String(props.checked === true), 'aria-label': props.label,
+        onClick: () => { props.onChange(!props.checked) },
+      }, h('span', { className: 'uw-settings-switchthumb', 'aria-hidden': true }))
+    }
+
+    let testInstance
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote:pluginManager'],
@@ -250,199 +1253,320 @@ window.__ModuleLoader__.load({
         const t = ctx.locale !== undefined && typeof ctx.locale.bind === 'function'
           ? ctx.locale.bind(NS)
           : (key, params) => {
-            let text = DICTIONARIES.en[key] ?? key
-            if (params !== undefined) {
-              for (const [name, value] of Object.entries(params)) text = text.split(`{${name}}`).join(String(value))
-            }
-            return text
+            const template = DICTIONARIES.en[key] === undefined ? key : DICTIONARIES.en[key]
+            if (params === undefined || params === null) return template
+            return template.replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
           }
         if (ctx.slots === undefined || typeof ctx.slots.inject !== 'function') return
+        const controller = createWatchController(ctx)
+        ctx.effect(() => controller.start())
+
+        function resolvePluginTitle(title) {
+          try {
+            if (typeof title === 'string' && title !== '') return title
+            if (title !== undefined && title !== null && typeof title === 'object') {
+              if (ctx.locale !== undefined && typeof ctx.locale.resolveText === 'function') {
+                const localised = ctx.locale.resolveText(title)
+                if (typeof localised === 'string' && localised !== '') return localised
+              }
+              if (typeof title.en === 'string' && title.en !== '') return title.en
+            }
+          } catch (_error) {
+            // Fall back to the package name.
+          }
+          return undefined
+        }
 
         function UpdateWatchNotice(props) {
-          const translate = props !== undefined && typeof props.t === 'function' ? props.t : t
-          const [updates, setUpdates] = useState([])
-          const [dismissed, setDismissed] = useState([])
-          const [busy, setBusy] = useState(null)
-          const [status, setStatus] = useState(null)
-          const lastCheck = useRef(Date.now())
-          const inFlight = useRef(false)
+          const translate = props !== undefined && props !== null && typeof props.t === 'function' ? props.t : t
+          const state = useControllerState(controller)
+          const cardRef = useRef(null)
+          const visible = visibleUpdates(state)
+          const notice = state.notice
+          if (visible.length === 0 && notice === null) return null
+          const blocking = state.busy !== null || state.batch !== null
+          const checking = state.checking === true
+          const cleanCount = visible.filter(item => state.rows[item.name] === undefined).length
+          const titleText = visible.length > 0 ? translate('title') : translate('titleIdle')
+          const subtitle = checking
+            ? translate('checking')
+            : state.lastCheckedAt === null
+              ? null
+              : translate('lastChecked', { time: formatCheckedTime(state.lastCheckedAt) })
+          let progressText = ''
+          if (blocking) {
+            const busyRow = state.busy !== null ? state.rows[state.busy] : undefined
+            const busyItem = state.busy !== null ? state.updates.find(item => item.name === state.busy) : undefined
+            const step = busyRow !== undefined && busyRow.phase === 'running'
+              && Array.isArray(busyRow.steps) && busyRow.steps.length > 0 ? busyRow.steps[busyRow.steps.length - 1] : undefined
+            progressText = busyItem !== undefined && step !== undefined
+              ? stepText(step, busyItem, translate)
+              : state.batch !== null
+                ? translate('updatingAll', { current: String(state.batch.current), total: String(state.batch.total) })
+                : translate('updating')
+          }
+          const liveText = notice !== null
+            ? translate(notice.key, notice.params === undefined ? {} : notice.params)
+            : progressText !== ''
+              ? progressText
+              : checking
+                ? translate('checking')
+                : visible.length > 0
+                  ? translate('countAria', { count: String(visible.length) })
+                  : ''
+          const focusCard = () => {
+            const node = cardRef.current
+            if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
+          }
 
-          const runCheck = useCallback(async () => {
-            if (inFlight.current) return
-            const manager = ctx.remote === undefined ? undefined : ctx.remote.pluginManager
-            if (manager === undefined) return
-            inFlight.current = true
-            try {
-              const found = await findUpdates(manager)
-              lastCheck.current = Date.now()
-              if (found === null) return
-              setUpdates(found)
-              if (found.length > 0) setStatus(null)
-            } catch (_error) {
-              // A refused or failed check stays silent: the Plugins page owns diagnostics.
-            } finally {
-              inFlight.current = false
+          const renderRow = item => {
+            const row = state.rows[item.name]
+            const label = resolvePluginTitle(item.title) ?? item.name
+            const phase = row === undefined ? 'idle' : row.phase
+            const latestStep = row !== undefined && row.phase === 'running'
+              && Array.isArray(row.steps) && row.steps.length > 0 ? row.steps[row.steps.length - 1] : undefined
+            return h('div', {
+              key: item.name,
+              className: 'uw-row',
+              'data-update-watch-item': item.name,
+              'data-phase': phase,
+            },
+              h('div', { className: 'uw-row-main' },
+                h('button', {
+                  type: 'button', className: 'uw-name',
+                  title: translate('openPlugin', { name: item.name }),
+                  'aria-label': translate('openPlugin', { name: item.name }),
+                  onClick: () => { controller.openBundle(item.name) },
+                }, label),
+                label !== item.name ? h('div', { className: 'uw-pkg' }, item.name) : null,
+                h('div', { className: 'uw-version' },
+                  h('span', null, item.from),
+                  h('span', { className: 'uw-arrow', 'aria-hidden': true }, '→'),
+                  h('span', { className: 'uw-to' }, item.to),
+                ),
+              ),
+              h('div', { className: 'uw-row-action' },
+                phase === 'running'
+                  ? h('span', { className: 'uw-updating' },
+                    h('span', { className: 'uw-spinner', 'aria-hidden': true }), translate('updating'))
+                  : phase === 'idle'
+                    ? h('button', {
+                      type: 'button', className: 'uw-primary',
+                      disabled: blocking,
+                      'aria-label': translate('updateAria', { name: item.name, version: item.to }),
+                      onClick: () => { void controller.update(item.name); focusCard() },
+                    }, translate('update'))
+                    : null,
+              ),
+              latestStep !== undefined ? h('div', { className: 'uw-step' }, stepText(latestStep, item, translate)) : null,
+              phase === 'error' && row !== undefined && row.outcome !== undefined
+                ? h('div', { className: 'uw-row-message' },
+                  h('span', null, outcomeMessage(row.outcome, translate)),
+                  row.outcome.action === 'retry'
+                    ? h('button', {
+                      type: 'button', className: 'uw-ghost', disabled: blocking,
+                      onClick: () => { void controller.retry(item.name); focusCard() },
+                    }, translate('retry'))
+                    : row.outcome.action === 'openPlugins'
+                      ? h('button', {
+                        type: 'button', className: 'uw-ghost',
+                        onClick: () => { controller.openBundle(item.name) },
+                      }, translate('openPlugins'))
+                      : null,
+                )
+                : null,
+              phase === 'approval' && row !== undefined && row.outcome !== undefined
+                ? h('div', { className: 'uw-row-message' },
+                  h('span', null, outcomeMessage(row.outcome, translate)),
+                  h('button', {
+                    type: 'button', className: 'uw-primary', disabled: blocking,
+                    onClick: () => { void controller.approveBuilds(item.name); focusCard() },
+                  }, translate('approveBuilds')),
+                )
+                : null,
+            )
+          }
+
+          const onKeyDown = event => {
+            if (event.key === 'Escape' && !blocking) {
+              event.stopPropagation()
+              controller.dismissAll()
             }
-          }, [])
-
-          useEffect(() => {
-            const first = setTimeout(() => { void runCheck() }, STARTUP_DELAY_MS)
-            const interval = setInterval(() => { void runCheck() }, CHECK_INTERVAL_MS)
-            const onFocusOrVisible = () => {
-              if (document.visibilityState !== 'visible') return
-              if (Date.now() - lastCheck.current < FOCUS_MIN_GAP_MS) return
-              void runCheck()
-            }
-            window.addEventListener('focus', onFocusOrVisible)
-            document.addEventListener('visibilitychange', onFocusOrVisible)
-            let unsubscribe
-            try {
-              const remote = ctx.remote
-              if (remote !== undefined && typeof remote.$on === 'function') {
-                const off = remote.$on('plugin-manager/changed', () => {
-                  if (Date.now() - lastCheck.current < CHANGE_MIN_GAP_MS) return
-                  void runCheck()
-                })
-                if (typeof off === 'function') unsubscribe = off
-              }
-            } catch (_error) {
-              // Forwarded events are optional; the timer and focus checks still run.
-            }
-            return () => {
-              clearTimeout(first)
-              clearInterval(interval)
-              window.removeEventListener('focus', onFocusOrVisible)
-              document.removeEventListener('visibilitychange', onFocusOrVisible)
-              if (unsubscribe !== undefined) unsubscribe()
-            }
-          }, [runCheck])
-
-          const runUpdate = useCallback(async (item) => {
-            const manager = ctx.remote === undefined ? undefined : ctx.remote.pluginManager
-            if (manager === undefined || busy !== null) return
-            setBusy(item.name)
-            setStatus(null)
-            try {
-              const answer = await manager.updateBundle(item.name, item.to, { registry: item.registry })
-              if (!answer.ok) {
-                const detail = answer.error === undefined ? '' : answer.error.message
-                setStatus({ tone: 'error', text: translate('updateError', { name: item.name, message: detail }) })
-                return
-              }
-              const application = answer.value.result === undefined ? undefined : answer.value.result.application
-              if (answer.value.step === 'install' && application !== 'failed' && application !== 'cancelled') {
-                const key = application === 'restart-required' ? 'updateRestart' : 'updated'
-                setStatus({ tone: application === 'restart-required' ? 'info' : 'ok', text: translate(key, { name: item.name, version: item.to }) })
-                setUpdates(previous => previous.filter(entry => entry.name !== item.name))
-                return
-              }
-              const result = answer.value.result
-              const pendingBuilds = result === undefined ? undefined : result.pendingBuilds
-              if (Array.isArray(pendingBuilds) && pendingBuilds.length > 0) {
-                setStatus({ tone: 'error', text: translate('updateNeedsApproval', { name: item.name, version: item.to }) })
-                return
-              }
-              const error = result === undefined ? undefined : result.error
-              const code = error === undefined || error === null ? undefined : error.code
-              setStatus({
-                tone: 'error',
-                text: translate('updateFailed', { name: item.name, version: item.to }) + (typeof code === 'string' ? ` (${code})` : ''),
-              })
-            } catch (error) {
-              setStatus({
-                tone: 'error',
-                text: translate('updateError', { name: item.name, message: error instanceof Error ? error.message : String(error) }),
-              })
-            } finally {
-              setBusy(null)
-            }
-          }, [busy, translate])
-
-          const openPlugins = useCallback(() => {
-            const navigation = ctx.get('pluginNavigation')
-            if (navigation !== undefined && typeof navigation.openList === 'function') {
-              navigation.openList()
-              return
-            }
-            const layout = ctx.get('layout')
-            if (layout !== undefined && typeof layout.selectPanel === 'function') layout.selectPanel('plugins')
-          }, [])
-
-          const openBundle = useCallback((name) => {
-            const navigation = ctx.get('pluginNavigation')
-            if (navigation !== undefined && typeof navigation.openBundle === 'function') navigation.openBundle(name)
-          }, [])
-
-          const entryKey = entry => `${entry.name}@${entry.to}`
-          const pending = updates.filter(entry => !dismissed.includes(entryKey(entry)))
-          const visible = pending.length > 0
-          if (!visible && status === null) return null
-
-          const dismiss = () => {
-            setDismissed(previous => [...new Set([...previous, ...updates.map(entryKey)])])
-            setStatus(null)
           }
 
           return h('div', {
-            role: 'status',
-            'aria-live': 'polite',
-            'data-update-watch': '',
-            style: cardStyle,
+            ref: cardRef,
+            className: 'uw-card', role: 'region', 'aria-label': titleText, tabIndex: -1,
+            'aria-busy': blocking ? 'true' : undefined,
+            'data-update-watch': '', onKeyDown,
           },
-            h('style', null, RUNTIME_CSS),
-            h('div', { style: headerStyle },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
-                h('span', {
-                  'aria-hidden': true,
-                  style: {
-                    display: 'inline-flex', width: 18, height: 18, flex: 'none',
-                    color: 'var(--dsw-alias-state-business-primary, #2F6BFF)',
-                  },
-                }, h('svg', { viewBox: '0 0 36 36', width: 18, height: 18, fill: 'none' },
-                  h('path', { d: 'M27.3 11.9A11 11 0 0 0 7.4 15.2', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round' }),
-                  h('path', { d: 'M7.1 9.8v5.6h5.6', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
-                  h('path', { d: 'M8.7 24.1A11 11 0 0 0 28.6 20.8', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round' }),
-                  h('path', { d: 'M28.9 26.2v-5.6h-5.6', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
-                )),
-                h('span', { style: titleStyle }, translate('title')),
-              ),
-              h('button', { type: 'button', className: 'dsh-update-watch-icon', style: iconButtonStyle, 'aria-label': translate('close'), onClick: dismiss }, '×'),
-            ),
-            pending.length === 0 ? null : h('div', { style: listStyle },
-              pending.map(item => h('div', { key: item.name, style: rowStyle, 'data-update-watch-item': item.name },
-                h('div', { style: { minWidth: 0, flex: 1 } },
-                  h('button', {
-                    type: 'button', className: 'dsh-update-watch-name', style: nameButtonStyle,
-                    title: translate('openPlugin', { name: item.name }),
-                    'aria-label': translate('openPlugin', { name: item.name }),
-                    onClick: () => { openBundle(item.name) },
-                  }, item.name),
-                  h('div', { style: metaStyle }, `${item.from} → ${item.to}`),
+            h('style', { 'data-plugin-css': 'dsh-update-watch/notice.css' }, RUNTIME_CSS),
+            h('div', { className: 'uw-header' },
+              h('div', { className: 'uw-heading' },
+                h('span', { className: 'uw-icon' }, h(UpdateIcon)),
+                h('div', { style: { minWidth: 0 } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+                    h('span', { className: 'uw-title' }, titleText),
+                    visible.length > 0
+                      ? h('span', {
+                        className: 'uw-count',
+                        'aria-label': translate('countAria', { count: String(visible.length) }),
+                      }, String(visible.length))
+                      : null,
+                  ),
+                  subtitle === null ? null : h('div', { className: 'uw-sub' }, subtitle),
                 ),
+              ),
+              h('div', { className: 'uw-header-actions' },
                 h('button', {
-                  type: 'button', className: 'dsh-update-watch-primary', style: primaryButtonStyle,
-                  disabled: busy !== null,
-                  'aria-busy': busy === item.name ? 'true' : undefined,
-                  'aria-label': translate('updateAria', { name: item.name, version: item.to }),
-                  onClick: () => { void runUpdate(item) },
-                }, busy === item.name ? translate('updating') : translate('update')),
-              )),
+                  type: 'button', className: 'uw-iconbtn', disabled: checking || blocking,
+                  title: translate('checkNow'), 'aria-label': translate('checkNow'),
+                  onClick: () => { void controller.checkNow(); focusCard() },
+                }, h(RefreshIcon, { spin: checking })),
+                h('button', {
+                  type: 'button', className: 'uw-iconbtn', disabled: blocking,
+                  title: translate('close'), 'aria-label': translate('close'),
+                  onClick: () => { controller.dismissAll() },
+                }, '×'),
+              ),
             ),
-            status === null ? null : h('div', {
-              style: {
-                fontSize: 12,
-                padding: '0 2px',
-                color: status.tone === 'error'
-                  ? 'var(--dsw-alias-state-error-primary, #dc2626)'
-                  : status.tone === 'ok'
-                    ? 'var(--dsw-alias-state-business-primary, #2F6BFF)'
-                    : 'var(--dsw-alias-label-secondary, rgba(127, 127, 127, 0.95))',
-              },
-            }, status.text),
-            h('div', { style: footerStyle },
-              h('button', { type: 'button', className: 'dsh-update-watch-ghost', style: ghostButtonStyle, onClick: openPlugins }, translate('openPlugins')),
-              h('button', { type: 'button', className: 'dsh-update-watch-ghost', style: ghostButtonStyle, onClick: dismiss }, translate('dismiss')),
+            visible.length > 0 ? h('div', { className: 'uw-list' }, visible.map(renderRow)) : null,
+            notice === null ? null : h('div', {
+              className: 'uw-notice', 'data-tone': notice.tone,
+            }, translate(notice.key, notice.params === undefined ? {} : notice.params)),
+            visible.length > 0 && state.checkError !== null && notice === null
+              ? h('div', { className: 'uw-check-error', role: 'status' },
+                translate('checkFailed', { message: state.checkError }))
+              : null,
+            h('div', { className: 'uw-footer' },
+              cleanCount > 1
+                ? h('button', {
+                  type: 'button', className: 'uw-primary', disabled: blocking,
+                  onClick: () => { void controller.updateAll(); focusCard() },
+                }, state.batch !== null && state.busy !== null
+                  ? translate('updatingAll', { current: String(state.batch.current), total: String(state.batch.total) })
+                  : translate('updateAll'))
+                : null,
+              h('span', { className: 'uw-spacer' }),
+              h('button', {
+                type: 'button', className: 'uw-ghost',
+                onClick: () => { controller.openPlugins() },
+              }, translate('openPlugins')),
+              h('button', {
+                type: 'button', className: 'uw-ghost', disabled: blocking,
+                onClick: () => { controller.dismissAll() },
+              }, translate('dismiss')),
             ),
+            h('div', { className: 'uw-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, liveText),
+          )
+        }
+
+        function UpdateWatchSettings(props) {
+          const translate = props !== undefined && props !== null && typeof props.t === 'function' ? props.t : t
+          const state = useControllerState(controller)
+          const settings = state.settings
+          const checking = state.checking === true
+          const blocking = state.busy !== null || state.batch !== null
+          const availableCount = visibleUpdates(state).length
+          const dismissedCount = Object.keys(state.dismissed).length
+          let checkStatus
+          let checkTone = 'neutral'
+          if (checking) {
+            checkStatus = translate('settingsChecking')
+          } else if (state.lastCheckedAt === null) {
+            checkStatus = translate('settingsIdle')
+          } else if (state.checkError !== null) {
+            checkStatus = translate('settingsFailed', { message: state.checkError })
+            checkTone = 'error'
+          } else if (availableCount > 0) {
+            checkStatus = translate('settingsFound', { count: String(availableCount) })
+          } else {
+            checkStatus = translate('settingsNone')
+          }
+          const rows = []
+          rows.push(h('div', { key: 'auto', className: 'uw-settings-row' },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsAuto')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsAutoDesc')),
+            ),
+            h(SettingsSwitch, {
+              checked: settings.autoCheck, label: translate('settingsAuto'),
+              onChange: next => { controller.updateSettings({ autoCheck: next }) },
+            }),
+          ))
+          rows.push(h('div', { key: 'interval', className: 'uw-settings-row' },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsInterval')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsIntervalDesc')),
+            ),
+            h('div', { className: 'uw-settings-seg', role: 'radiogroup', 'aria-label': translate('settingsInterval') },
+              INTERVAL_OPTIONS.map((minutes, index) => h('button', {
+                key: minutes, type: 'button', role: 'radio', className: 'uw-settings-segbtn',
+                'aria-checked': String(settings.intervalMinutes === minutes),
+                tabIndex: settings.intervalMinutes === minutes ? 0 : -1,
+                'data-active': settings.intervalMinutes === minutes ? 'true' : 'false',
+                disabled: !settings.autoCheck,
+                onClick: () => { controller.updateSettings({ intervalMinutes: minutes }) },
+                onKeyDown: event => {
+                  if (event.key !== 'ArrowRight' && event.key !== 'ArrowDown'
+                    && event.key !== 'ArrowLeft' && event.key !== 'ArrowUp') return
+                  if (!settings.autoCheck) return
+                  event.preventDefault()
+                  const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1
+                  const next = INTERVAL_OPTIONS[(index + delta + INTERVAL_OPTIONS.length) % INTERVAL_OPTIONS.length]
+                  controller.updateSettings({ intervalMinutes: next })
+                  const group = event.currentTarget.parentElement
+                  const buttons = group !== null && group !== undefined ? group.querySelectorAll('[role="radio"]') : []
+                  const nextButton = buttons[INTERVAL_OPTIONS.indexOf(next)]
+                  if (nextButton !== undefined && typeof nextButton.focus === 'function') nextButton.focus()
+                },
+              }, translate('settingsMinutes', { count: String(minutes) }))),
+            ),
+          ))
+          rows.push(h('div', { key: 'prerelease', className: 'uw-settings-row' },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsPrerelease')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsPrereleaseDesc')),
+            ),
+            h(SettingsSwitch, {
+              checked: settings.includePrereleases, label: translate('settingsPrerelease'),
+              onChange: next => { controller.updateSettings({ includePrereleases: next }) },
+            }),
+          ))
+          rows.push(h('div', { key: 'now', className: 'uw-settings-row' },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsCheckNow')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsCheckDesc')),
+              h('div', {
+                className: 'uw-settings-desc', 'data-tone': checkTone,
+                role: 'status', 'aria-live': 'polite',
+              }, checkStatus),
+            ),
+            h('div', { className: 'uw-settings-action' },
+              h('button', {
+                type: 'button', className: 'uw-primary', disabled: checking || blocking,
+                onClick: () => { void controller.checkNow() },
+              }, checking ? translate('settingsChecking') : translate('settingsCheckNow')),
+            ),
+          ))
+          if (dismissedCount > 0) {
+            rows.push(h('div', { key: 'dismissed', className: 'uw-settings-row' },
+              h('div', { className: 'uw-settings-text' },
+                h('div', { className: 'uw-settings-title' }, translate('settingsDismissed')),
+                h('div', { className: 'uw-settings-desc' },
+                  translate('settingsDismissedDesc', { count: String(dismissedCount) })),
+              ),
+              h('div', { className: 'uw-settings-action' },
+                h('button', {
+                  type: 'button', className: 'uw-ghost',
+                  onClick: () => { controller.resetDismissed() },
+                }, translate('settingsResetDismissed')),
+              ),
+            ))
+          }
+          return h('div', { className: 'uw-settings' },
+            h('style', { 'data-plugin-css': 'dsh-update-watch/settings.css' }, SETTINGS_CSS),
+            rows,
           )
         }
 
@@ -451,6 +1575,23 @@ window.__ModuleLoader__.load({
           id: 'update-watch.notice',
           locale: NS,
         }, UpdateWatchNotice))
+        ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
+          name: 'settings.general.group.updates.item',
+          id: 'update-watch',
+          order: 102,
+          label: () => t('settingsGroupTitle'),
+          locale: NS,
+        }, UpdateWatchSettings))
+        testInstance = { controller, UpdateWatchNotice, UpdateWatchSettings }
+      },
+      /** Exposed for the package's own tests; the Loader ignores it. */
+      __test: {
+        DICTIONARIES, DEFAULT_SETTINGS, INTERVAL_OPTIONS, SETTINGS_KEY, DISMISSED_KEY,
+        storageArea, readJSON, writeJSON, normalizeSettings, readSettings, readDismissed,
+        trimDismissed, sameSettings, sameDismissed, installable, updateCandidate, failedChange,
+        pendingUpdateBuilds, changeReason, outcomeOfUpdate, visibleUpdates, stepText,
+        newRequestId, findUpdates, checkWithTimeout, raceTimeout, createWatchController, errorMessage, truncate,
+        getInstance: () => testInstance,
       },
     }
   },
