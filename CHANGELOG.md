@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 — 2027-01-01
+
+### Added
+
+- A small floating **update icon** with a count badge appears in the bottom-right
+  corner while updates are waiting and the notice is hidden or dismissed. Clicking
+  it reopens the notice; it covers plugin updates and reported DeepSeek Harness
+  updater states, follows theme tokens and has a labelled focusable button.
+- Notification settings in **Settings → General → Version and updates**: **Show
+  the floating update notice** (default on), **Show a small update icon when the
+  notice is hidden** (default on), and a debugging **Show idle and checking Harness
+  states** toggle (default off) that reveals idle/checking DeepSeek Harness rows
+  in both the notice and Settings. All three are persisted with the other
+  settings.
+- Three new tests for the dismiss indicator, notification settings persistence and
+  the idle/checking debug toggle (41 total).
 ## 0.3.2 — 2027-01-01
 
 ### Changed

@@ -340,10 +340,14 @@ test('settings and dismissals are normalized, persisted and bounded', () => {
   const seeded = JSON.stringify({ autoCheck: false, intervalMinutes: 7, includePrereleases: true })
   const sandbox = createSandbox({ 'dsh-update-watch:settings:v1': seeded })
   const { test: helpers } = sandbox
-  same(helpers.readSettings(), { autoCheck: false, intervalMinutes: 10, includePrereleases: true })
+  same(helpers.readSettings(), {
+    autoCheck: false, intervalMinutes: 10, includePrereleases: true,
+    showHarnessIdle: false, showNotice: true, showIndicator: true,
+  })
   same(helpers.normalizeSettings(undefined), helpers.DEFAULT_SETTINGS)
   same(helpers.normalizeSettings({ intervalMinutes: 30, autoCheck: 'yes' }), {
     autoCheck: true, intervalMinutes: 30, includePrereleases: false,
+    showHarnessIdle: false, showNotice: true, showIndicator: true,
   })
   same(helpers.readDismissed(), {})
   const many = Object.fromEntries(Array.from({ length: 90 }, (_, index) => ['pkg' + index, '1.0.' + index]))
@@ -641,9 +645,13 @@ test('settings changes persist and reschedule; apply registers both slots and cl
   const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
   const { controller, effects, registrations, handlers } = controllerHarness(sandbox, manager)
   controller.updateSettings({ intervalMinutes: 30, includePrereleases: true })
-  same(controller.getState().settings, { autoCheck: true, intervalMinutes: 30, includePrereleases: true })
+  same(controller.getState().settings, {
+    autoCheck: true, intervalMinutes: 30, includePrereleases: true,
+    showHarnessIdle: false, showNotice: true, showIndicator: true,
+  })
   same(JSON.parse(sandbox.store.get('dsh-update-watch:settings:v1')), {
     autoCheck: true, intervalMinutes: 30, includePrereleases: true,
+    showHarnessIdle: false, showNotice: true, showIndicator: true,
   })
   controller.updateSettings({ intervalMinutes: 7 })
   assert.equal(controller.getState().settings.intervalMinutes, 30)
@@ -766,8 +774,10 @@ test('notice and settings components render the controller state', async t => {
   assert.match(settingsText, /Check now/)
   assert.match(settingsText, /Ask npm for new versions immediately/)
   assert.match(settingsText, /10 min/)
+  assert.equal(findAll(settings, node => node.props !== undefined && node.props['data-update-watch-show-notice-setting'] !== undefined).length, 1)
+  assert.equal(findAll(settings, node => node.props !== undefined && node.props['data-update-watch-show-indicator-setting'] !== undefined).length, 1)
   const switches = findAll(settings, node => node.props !== undefined && node.props.role === 'switch')
-  assert.equal(switches.length, 2)
+  assert.equal(switches.length, 4)
   switches[0].props.onClick()
   assert.equal(instance.controller.getState().settings.autoCheck, false)
 })
@@ -1048,8 +1058,10 @@ test('Harness updater copy and visibility follow its presentation phases', () =>
   assert.equal(helpers.harnessReported(make({ phase: 'available', version: '1.0.0' })), true)
   assert.equal(helpers.harnessReported(make({ phase: 'error' })), true)
   assert.equal(helpers.harnessReported({ presentation: undefined, failed: true }), true)
-  assert.equal(helpers.harnessMessage(make({ phase: 'idle' }), translate), '')
-  assert.equal(helpers.harnessMessage(make({ phase: 'checking' }), translate), '')
+  assert.equal(helpers.harnessMessage(make({ phase: 'idle' }), translate), 'No DeepSeek Harness update is pending.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'checking' }), translate), 'Checking for DeepSeek Harness updates…')
+  assert.equal(helpers.harnessReported(make({ phase: 'idle' }), true), true)
+  assert.equal(helpers.harnessReported(make({ phase: 'checking' }), true), true)
   assert.equal(helpers.harnessMessage(make({ phase: 'error' }), translate), 'The DeepSeek Harness update failed. Open the updater for details.')
   assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
   assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check-network' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
@@ -1159,8 +1171,13 @@ test('notice renders the Desktop Harness row and opens the updater from it', asy
   const progress = instance.UpdateWatchNotice({ t: translate })
   assert.match(collectText(progress).join(' '), /Downloading DeepSeek Harness 0\.5\.0… 42% complete\./)
   instance.controller.dismissAll()
-  assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
+  const hidden = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(typeof hidden, 'object')
+  assert.equal(findAll(hidden, node => node.props !== undefined && node.props['data-update-watch-indicator'] !== undefined).length, 1)
   same(instance.controller.getState().dismissed, {})
+  const indicator = findAll(hidden, node => node.type === 'button')[0]
+  assert.ok(indicator)
+  indicator.props.onClick()
   pushed({ phase: 'available', version: '0.6.0' })
   const newer = instance.UpdateWatchNotice({ t: translate })
   assert.match(collectText(newer).join(' '), /DeepSeek Harness 0\.6\.0 is available\./)
@@ -1253,3 +1270,105 @@ test('idle and checking Harness states stay out of the notice and Settings', asy
   assert.equal(harnessRows(instance.UpdateWatchNotice({ t: translate })), 1)
   assert.equal(settingsRows(instance.UpdateWatchSettings({ t: translate })), 1)
 })
+
+test('Dismiss leaves a small update indicator that reopens the notice', async t => {
+  const sandbox = createSandbox()
+  const manager = createManager({
+    listBundles: { ok: true, value: [bundleEntry('foo', '1.0.0')] },
+    versions: { foo: listed([versionEntry('1.1.0')]) },
+  })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  await instance.controller.checkNow()
+  let view = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(view.props.className, 'uw-card')
+  assert.equal(findAll(view, node => node.props !== undefined && node.props['data-update-watch-indicator'] !== undefined).length, 0)
+  instance.controller.dismissAll()
+  view = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(typeof view, 'object')
+  assert.equal(findAll(view, node => node.props !== undefined && node.props['data-update-watch-indicator'] !== undefined).length, 1)
+  assert.equal(findAll(view, node => node.props !== undefined && node.props.className === 'uw-card').length, 0)
+  const indicator = findAll(view, node => node.type === 'button' && node.props['aria-label'] === 'Updates available: 1')[0]
+  assert.ok(indicator)
+  indicator.props.onClick()
+  view = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(view.props.className, 'uw-card')
+  assert.match(collectText(view).join(' '), /1\.1\.0/)
+  assert.equal(findAll(view, node => node.props !== undefined && node.props['data-update-watch-indicator'] !== undefined).length, 0)
+})
+
+test('notification settings hide the popup and indicator and persist', async t => {
+  const sandbox = createSandbox()
+  const manager = createManager({
+    listBundles: { ok: true, value: [bundleEntry('foo', '1.0.0')] },
+    versions: { foo: listed([versionEntry('1.1.0')]) },
+  })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  await instance.controller.checkNow()
+  instance.controller.updateSettings({ showNotice: false })
+  let view = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(findAll(view, node => node.props !== undefined && node.props['data-update-watch-indicator'] !== undefined).length, 1)
+  const indicator = findAll(view, node => node.type === 'button' && node.props['aria-label'] === 'Updates available: 1')[0]
+  assert.ok(indicator)
+  indicator.props.onClick()
+  view = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(view.props.className, 'uw-card')
+  instance.controller.updateSettings({ showIndicator: false })
+  instance.controller.dismissAll()
+  assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
+  const stored = JSON.parse(sandbox.store.get('dsh-update-watch:settings:v1'))
+  assert.equal(stored.showNotice, false)
+  assert.equal(stored.showIndicator, false)
+  const reloaded = createSandbox({ 'dsh-update-watch:settings:v1': JSON.stringify(stored) })
+  same(reloaded.test.readSettings(), {
+    autoCheck: true, intervalMinutes: 10, includePrereleases: false,
+    showHarnessIdle: false, showNotice: false, showIndicator: false,
+  })
+})
+
+test('debug setting reveals idle and checking Harness rows and persists', async t => {
+  const sandbox = createSandbox()
+  let pushed
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'checking' }),
+      subscribe(listener) { pushed = listener; return () => { pushed = undefined } },
+      open: async () => {},
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  await delay(0)
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
+  const settings = instance.UpdateWatchSettings({ t: translate })
+  assert.equal(findAll(settings, node => node.props !== undefined && node.props['data-update-watch-harness-idle-setting'] !== undefined).length, 1)
+  instance.controller.updateSettings({ showHarnessIdle: true })
+  const notice = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(typeof notice, 'object')
+  assert.equal(notice.props.className, 'uw-card')
+  assert.match(collectText(notice).join(' '), /Checking for DeepSeek Harness updates…/)
+  const openSettings = instance.UpdateWatchSettings({ t: translate })
+  assert.match(collectText(openSettings).join(' '), /Checking for DeepSeek Harness updates…/)
+  pushed({ phase: 'idle' })
+  const idleNotice = instance.UpdateWatchNotice({ t: translate })
+  assert.match(collectText(idleNotice).join(' '), /No DeepSeek Harness update is pending\./)
+  assert.equal(JSON.parse(sandbox.store.get('dsh-update-watch:settings:v1')).showHarnessIdle, true)
+  instance.controller.updateSettings({ showHarnessIdle: false })
+  assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
+})
+

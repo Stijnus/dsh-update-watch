@@ -30,16 +30,26 @@ with the new versions, one-click **Update** buttons and live progress.
   returns after a reload, so the prompt is never lost. On Desktop, **Dismiss** also
   hides the current DeepSeek Harness updater state for this window until its
   version or phase changes.
+- When the notice is hidden or dismissed while updates are still waiting, a small
+  floating **update icon** with a count badge stays in the bottom-right corner.
+  Clicking it reopens the notice; it follows the theme tokens and keyboard focus
+  rules.
 - On Desktop, the notice also shows a **DeepSeek Harness update** row that mirrors
   the built-in Desktop updater: available version, download percentage, verifying,
   installing, ready, failure and paused states, plus the active Stable,
   Development or Nightly channel when reported. The same row appears in
   **Settings → General → Version and updates**. Both places show it only once the
   updater has something to report — available, downloading, verifying, installing,
-  ready, failure or paused; idle and checking stay hidden. **Open updater** opens
-  the Desktop updater dialog. Update Watch does not run its own Harness check and
-  cannot download or install the Harness; the Desktop shell keeps that confirmation
-  and installation. Web has no Desktop bridge, so no Harness row appears there.
+  ready, failure or paused; idle and checking stay hidden unless the debugging
+  toggle is on. **Open updater** opens the Desktop updater dialog. Update Watch does
+  not run its own Harness check and cannot download or install the Harness; the
+  Desktop shell keeps that confirmation and installation. Web has no Desktop
+  bridge, so no Harness row appears there.
+- Notification settings in **Settings → General → Version and updates**: **Show
+  the floating update notice** (default on), **Show a small update icon when the
+  notice is hidden** (default on), and a debugging **Show idle and checking Harness
+  states** toggle (default off) that keeps the Harness updater row visible while
+  it is idle or checking. Every setting is persisted.
 - A refresh button in the notice checks immediately. Rows in **Settings → General
   → Version and updates** also have **Check now**, the automatic-check switch, the interval,
   an option to include prereleases, and a way to show dismissed updates again.
@@ -113,9 +123,9 @@ step and no runtime dependency.
 npm test        # syntax checks and node --test
 ```
 
-The 38-test suite loads `client.js` in a sandbox, drives the shared controller
-with a fake plugin manager and a fake Desktop updater bridge, renders the notice
-and settings card, and covers version selection, failure classification, partial
-lookup failures, timeouts, persistence, update/approval/update-all/attention-row
-flows, Harness updater mirroring in the notice and Settings, copy and slot
-registration.
+The 41-test suite loads `client.js` in a sandbox, drives the shared controller
+with a fake plugin manager and a fake Desktop updater bridge, renders the notice,
+indicator and settings card, and covers version selection, failure classification,
+partial lookup failures, timeouts, persistence, notification settings,
+update/approval/update-all/attention-row flows, Harness updater mirroring in the
+notice and Settings, the dismiss indicator, copy and slot registration.

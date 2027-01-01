@@ -53,6 +53,9 @@ window.__ModuleLoader__.load({
       autoCheck: true,
       intervalMinutes: 10,
       includePrereleases: false,
+      showHarnessIdle: false,
+      showNotice: true,
+      showIndicator: true,
     })
 
     const DICTIONARIES = {
@@ -127,6 +130,16 @@ window.__ModuleLoader__.load({
         channelDevelop: 'Development',
         channelNightly: 'Nightly',
         harnessCheckError: 'Could not check for DeepSeek Harness updates. Open the updater for details.',
+        harnessIdle: 'No DeepSeek Harness update is pending.',
+        harnessChecking: 'Checking for DeepSeek Harness updates…',
+        indicatorLabel: 'Updates available: {count}',
+        indicatorLabelStatus: 'Update status available',
+        settingsShowNotice: 'Show the floating update notice',
+        settingsShowNoticeDesc: 'When off, updates are only indicated by the small update icon.',
+        settingsShowIndicator: 'Show a small update icon when the notice is hidden',
+        settingsShowIndicatorDesc: 'The icon appears while updates are waiting and opens the notice when clicked.',
+        settingsHarnessIdle: 'Show idle and checking Harness states',
+        settingsHarnessIdleDesc: 'Debugging option: keep the DeepSeek Harness updater row visible while it is idle or checking.',
       },
       zh: {
         title: '有可用的插件更新',
@@ -199,6 +212,16 @@ window.__ModuleLoader__.load({
         channelDevelop: '开发版',
         channelNightly: '每日构建',
         harnessCheckError: '无法检查 DeepSeek Harness 更新。打开更新器查看详情。',
+        harnessIdle: '当前没有待处理的 DeepSeek Harness 更新。',
+        harnessChecking: '正在检查 DeepSeek Harness 更新…',
+        indicatorLabel: '可用更新：{count}',
+        indicatorLabelStatus: '有更新状态可查看',
+        settingsShowNotice: '显示浮动更新提示',
+        settingsShowNoticeDesc: '关闭后仅通过小更新图标提示更新。',
+        settingsShowIndicator: '提示隐藏时显示小更新图标',
+        settingsShowIndicatorDesc: '有更新等待时显示图标，点击可打开提示。',
+        settingsHarnessIdle: '显示空闲/检查中的 Harness 状态',
+        settingsHarnessIdleDesc: '调试选项：当 DeepSeek Harness 更新器处于空闲或检查状态时也显示其状态行。',
       },
     }
 
@@ -241,6 +264,9 @@ window.__ModuleLoader__.load({
           settings.intervalMinutes = value.intervalMinutes
         }
         if (typeof value.includePrereleases === 'boolean') settings.includePrereleases = value.includePrereleases
+        if (typeof value.showHarnessIdle === 'boolean') settings.showHarnessIdle = value.showHarnessIdle
+        if (typeof value.showNotice === 'boolean') settings.showNotice = value.showNotice
+        if (typeof value.showIndicator === 'boolean') settings.showIndicator = value.showIndicator
       }
       return settings
     }
@@ -253,6 +279,9 @@ window.__ModuleLoader__.load({
       return left.autoCheck === right.autoCheck
         && left.intervalMinutes === right.intervalMinutes
         && left.includePrereleases === right.includePrereleases
+        && left.showHarnessIdle === right.showHarnessIdle
+        && left.showNotice === right.showNotice
+        && left.showIndicator === right.showIndicator
     }
 
     /** Read remembered dismissals as a plain name -> dismissed-version map. */
@@ -384,8 +413,9 @@ window.__ModuleLoader__.load({
       return withDetail({ tone: 'error', key: 'updateRestored', params: { name, version: to, from }, action: 'retry' }, reason)
     }
 
-    /** The updates the notice shows, after remembered dismissals. */
+    /** The updates the notice shows, after remembered dismissals; a revealed notice shows all. */
     function visibleUpdates(state) {
+      if (state.revealed === true) return state.updates
       const dismissed = state.dismissed === undefined ? {} : state.dismissed
       const muted = state.muted === undefined ? {} : state.muted
       return state.updates.filter(item => dismissed[item.name] !== item.to
@@ -437,22 +467,26 @@ window.__ModuleLoader__.load({
       return harness.failed === true ? 'failed' : ''
     }
 
-    /** Whether the Harness updater has a state worth reporting (not idle or checking). */
-    function harnessReported(harness) {
+    /** Whether the Harness updater has a state worth reporting; idle and checking only with includeIdle. */
+    function harnessReported(harness, includeIdle) {
       if (harness === undefined || harness === null) return false
       const presentation = harness.presentation
       if (presentation !== undefined && presentation !== null) {
         if (presentation.configurationError !== undefined) return true
-        return presentation.phase !== 'idle' && presentation.phase !== 'checking'
+        if (presentation.phase === 'idle' || presentation.phase === 'checking') return includeIdle === true
+        return true
       }
       return harness.failed === true
     }
 
     /** Whether the Harness updater state deserves a row in the notice right now. */
     function harnessShown(state) {
-      if (!harnessReported(state.harness)) return false
+      const includeIdle = state.settings !== undefined && state.settings !== null && state.settings.showHarnessIdle === true
+      if (!harnessReported(state.harness, includeIdle)) return false
       const signature = harnessSignature(state.harness)
-      return signature !== '' && signature !== state.harnessMuted
+      if (signature === '') return false
+      if (state.revealed === true) return true
+      return signature !== state.harnessMuted
     }
 
     /** Whether the Harness state alone should make the floating notice appear. */
@@ -484,6 +518,8 @@ window.__ModuleLoader__.load({
         const rawPercent = typeof presentation.percent === 'number' && Number.isFinite(presentation.percent)
           ? Math.max(0, Math.min(100, Math.round(presentation.percent))) : 0
         switch (presentation.phase) {
+          case 'idle': return translate('harnessIdle')
+          case 'checking': return translate('harnessChecking')
           case 'available': return translate('harnessAvailable', { version })
           case 'downloading': return translate('harnessDownloading', { version, percent: String(rawPercent) })
           case 'verifying': return translate('harnessVerifying', { version })
@@ -692,6 +728,7 @@ window.__ModuleLoader__.load({
         muted: {},
         harness: null,
         harnessMuted: undefined,
+        revealed: false,
         checking: false,
         lastCheckedAt: null,
         checkError: null,
@@ -1058,6 +1095,11 @@ window.__ModuleLoader__.load({
         if (deferred !== undefined) scheduleFollowupCheck(0, deferred)
       }
 
+      function reveal() {
+        if (disposed) return
+        if (state.revealed !== true) setState({ revealed: true })
+      }
+
       function dismissAll() {
         if (state.busy !== null || state.batch !== null) return
         const nextDismissed = { ...state.dismissed }
@@ -1076,6 +1118,7 @@ window.__ModuleLoader__.load({
           dismissed: trimmed,
           muted: nextMuted,
           harnessMuted: signature === '' ? state.harnessMuted : signature,
+          revealed: false,
           notice: null,
           checkError: null,
         })
@@ -1095,6 +1138,9 @@ window.__ModuleLoader__.load({
           next.intervalMinutes = patch.intervalMinutes
         }
         if (typeof patch.includePrereleases === 'boolean') next.includePrereleases = patch.includePrereleases
+        if (typeof patch.showHarnessIdle === 'boolean') next.showHarnessIdle = patch.showHarnessIdle
+        if (typeof patch.showNotice === 'boolean') next.showNotice = patch.showNotice
+        if (typeof patch.showIndicator === 'boolean') next.showIndicator = patch.showIndicator
         if (sameSettings(before, next)) return
         writeJSON(SETTINGS_KEY, next)
         setState({ settings: next })
@@ -1319,6 +1365,7 @@ window.__ModuleLoader__.load({
         approveBuilds,
         updateAll,
         dismissAll,
+        reveal,
         resetDismissed,
         updateSettings,
         openPlugins,
@@ -1391,10 +1438,19 @@ window.__ModuleLoader__.load({
       '.uw-check-error{font-size:11px;line-height:1.4;padding:0 2px;color:var(--dsw-alias-state-warn-primary,#b45309);overflow-wrap:anywhere}',
       '.uw-footer{display:flex;align-items:center;gap:8px}',
       '.uw-spacer{flex:1 1 auto}',
+      '.uw-indicator-wrap{position:fixed;right:20px;bottom:20px;z-index:1000;pointer-events:none}',
+      '.uw-indicator{position:relative;width:38px;height:38px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;padding:0;',
+      'border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-2,#fff));',
+      'color:var(--dsw-alias-state-business-primary,#2F6BFF);box-shadow:var(--dsw-elevation-prominent,0 10px 24px rgba(0,0,0,.18));cursor:pointer;pointer-events:auto}',
+      '.uw-indicator:hover{filter:brightness(1.05)}',
+      '.uw-indicator-badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;',
+      'background:var(--dsw-alias-state-business-primary,#2F6BFF);color:var(--dsw-alias-label-primary-foreground,#fff);',
+      'font-size:10px;font-weight:700;line-height:14px;text-align:center;border:2px solid var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-2,#fff));box-sizing:border-box}',
+      '.uw-indicator:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:2px}',
       '.uw-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}',
       '.uw-name:focus-visible,.uw-primary:focus-visible,.uw-ghost:focus-visible,.uw-iconbtn:focus-visible{',
       'outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:2px}',
-      '@media (max-width:600px){.uw-card{left:12px;right:12px;bottom:12px;width:auto;max-height:min(78vh,600px)}}',
+      '@media (max-width:600px){.uw-card{left:12px;right:12px;bottom:12px;width:auto;max-height:min(78vh,600px)}.uw-indicator-wrap{right:12px;bottom:12px}}',
     ].join('')
 
     /** Settings card styles; the Settings page keeps its own card padding. */
@@ -1519,14 +1575,40 @@ window.__ModuleLoader__.load({
           const translate = props !== undefined && props !== null && typeof props.t === 'function' ? props.t : t
           const state = useControllerState(controller)
           const cardRef = useRef(null)
+          const settings = state.settings
           const visible = visibleUpdates(state)
           const notice = state.notice
+          const harness = state.harness
           const harnessVisible = harnessShown(state)
           const harnessNeedsAttention = harnessAttention(state)
-          if (visible.length === 0 && notice === null && !harnessNeedsAttention) return null
+          const settingsHarnessIdle = settings.showHarnessIdle === true
+          const pendingUpdates = state.updates.length > 0
+          const harnessReportedNow = harnessReported(harness, settingsHarnessIdle)
+          const hasContent = visible.length > 0 || notice !== null || harnessNeedsAttention
+            || (state.revealed === true && harnessVisible)
+          const canShowCard = hasContent && (state.revealed === true || notice !== null || settings.showNotice !== false)
+          if (!canShowCard) {
+            if (settings.showIndicator === false || !(pendingUpdates || harnessReportedNow)) return null
+            const indicatorCount = state.updates.length + (harnessCountsAsUpdate(harness) ? 1 : 0)
+            const indicatorLabel = indicatorCount > 0
+              ? translate('indicatorLabel', { count: String(indicatorCount) })
+              : translate('indicatorLabelStatus')
+            return h('div', { className: 'uw-indicator-wrap', 'data-update-watch-indicator': '' },
+              h('style', { 'data-plugin-css': 'dsh-update-watch/notice.css' }, RUNTIME_CSS),
+              h('button', {
+                type: 'button', className: 'uw-indicator',
+                title: indicatorLabel, 'aria-label': indicatorLabel,
+                onClick: () => { controller.reveal() },
+              },
+                h('span', { className: 'uw-icon' }, h(UpdateIcon)),
+                indicatorCount > 0
+                  ? h('span', { className: 'uw-indicator-badge', 'aria-hidden': true }, String(indicatorCount))
+                  : null,
+              ),
+            )
+          }
           const blocking = state.busy !== null || state.batch !== null
           const checking = state.checking === true
-          const harness = state.harness
           const harnessIsUpdate = harnessVisible && harnessCountsAsUpdate(harness)
           const harnessText = harnessVisible ? harnessMessage(harness, translate) : ''
           const harnessChannelText = harnessVisible ? harnessChannel(harness, translate) : ''
@@ -1760,7 +1842,7 @@ window.__ModuleLoader__.load({
             checkStatus = translate('settingsNone')
           }
           const rows = []
-          if (harnessReported(state.harness)) {
+          if (harnessReported(state.harness, settings.showHarnessIdle === true)) {
             const harnessState = state.harness
             const harnessMessageText = harnessMessage(harnessState, translate)
             const harnessChannelText = harnessChannel(harnessState, translate)
@@ -1783,6 +1865,21 @@ window.__ModuleLoader__.load({
                   onClick: () => { controller.openHarnessUpdater() },
                 }, opening ? translate('harnessOpening') : translate('harnessOpenUpdater')),
               ),
+            ))
+          }
+          if (desktopUpdatesBridge() !== undefined) {
+            rows.push(h('div', {
+              key: 'harness-idle', className: 'uw-settings-row',
+              'data-update-watch-harness-idle-setting': '',
+            },
+              h('div', { className: 'uw-settings-text' },
+                h('div', { className: 'uw-settings-title' }, translate('settingsHarnessIdle')),
+                h('div', { className: 'uw-settings-desc' }, translate('settingsHarnessIdleDesc')),
+              ),
+              h(SettingsSwitch, {
+                checked: settings.showHarnessIdle === true, label: translate('settingsHarnessIdle'),
+                onChange: next => { controller.updateSettings({ showHarnessIdle: next }) },
+              }),
             ))
           }
           rows.push(h('div', { key: 'auto', className: 'uw-settings-row' },
@@ -1832,6 +1929,32 @@ window.__ModuleLoader__.load({
             h(SettingsSwitch, {
               checked: settings.includePrereleases, label: translate('settingsPrerelease'),
               onChange: next => { controller.updateSettings({ includePrereleases: next }) },
+            }),
+          ))
+          rows.push(h('div', {
+            key: 'show-notice', className: 'uw-settings-row',
+            'data-update-watch-show-notice-setting': '',
+          },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsShowNotice')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsShowNoticeDesc')),
+            ),
+            h(SettingsSwitch, {
+              checked: settings.showNotice !== false, label: translate('settingsShowNotice'),
+              onChange: next => { controller.updateSettings({ showNotice: next }) },
+            }),
+          ))
+          rows.push(h('div', {
+            key: 'show-indicator', className: 'uw-settings-row',
+            'data-update-watch-show-indicator-setting': '',
+          },
+            h('div', { className: 'uw-settings-text' },
+              h('div', { className: 'uw-settings-title' }, translate('settingsShowIndicator')),
+              h('div', { className: 'uw-settings-desc' }, translate('settingsShowIndicatorDesc')),
+            ),
+            h(SettingsSwitch, {
+              checked: settings.showIndicator !== false, label: translate('settingsShowIndicator'),
+              onChange: next => { controller.updateSettings({ showIndicator: next }) },
             }),
           ))
           rows.push(h('div', { key: 'now', className: 'uw-settings-row' },
