@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3 — 2027-01-01
+
+### Changed
+
+- No runtime change: maintenance release. The only repository change since 0.4.2
+  is the market index recording its publish time.
+
 ## 0.4.2 — 2027-01-01
 
 ### Added

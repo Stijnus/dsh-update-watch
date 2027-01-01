@@ -87,5 +87,6 @@ release. Keep the release notes honest about what was and was not exercised.
 | 0.4.0 | First public release: background checks, notice, Update all, progress, build approval, dismiss indicator, notification settings, Desktop Harness mirror | lead session |
 | 0.4.1 | Trusted-publishing release workflow validated (OIDC publish, SLSA v1 provenance); no runtime change | lead session |
 | 0.4.2 | End-to-end update test (`verify/e2e-update.cjs`, `npm run test:e2e`) and README docs; no runtime change | lead session |
+| 0.4.3 | Maintenance release: market-index publish-time record; no runtime change | lead session |
 
-**Next free version: 0.4.3.** Claim it here before tagging.
+**Next free version: 0.4.4.** Claim it here before tagging.
