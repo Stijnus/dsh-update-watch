@@ -11,7 +11,7 @@ const exists = async path => { await access(new URL(path, root), constants.F_OK)
 test('package.json describes one self-contained bundle', async () => {
   const pkg = await json('package.json')
   assert.equal(pkg.name, 'dsh-update-watch')
-  assert.equal(pkg.version, '0.4.3')
+  assert.equal(pkg.version, '0.4.4')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.main, 'index.js')
   assert.equal(pkg.license, 'MIT')
@@ -29,14 +29,14 @@ test('package.json describes one self-contained bundle', async () => {
   assert.equal(pkg.exports['./client'], './client.js')
   assert.equal(pkg.exports['./icon'], './icon.svg')
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
-  for (const file of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'README.md', 'CHANGELOG.md', 'LICENSE', 'docs']) {
+  for (const file of ['index.js', 'client.js', 'lib', 'cordis.patch.yml', 'icon.svg', 'README.md', 'CHANGELOG.md', 'LICENSE', 'docs']) {
     assert.ok(pkg.files.includes(file), file + ' is packed')
   }
   assert.match(pkg.dsh.catalog.summary.en, /Update all/)
 })
 
 test('bundle files and Host entry are consistent', async () => {
-  for (const file of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'docs/DETAIL.md', 'docs/DETAIL.zh.md', 'docs/preview.svg', 'LICENSE']) {
+  for (const file of ['index.js', 'client.js', 'lib/version-check.js', 'cordis.patch.yml', 'icon.svg', 'docs/DETAIL.md', 'docs/DETAIL.zh.md', 'docs/preview.svg', 'LICENSE']) {
     await exists(file)
   }
   const patch = await read('cordis.patch.yml')
@@ -45,15 +45,20 @@ test('bundle files and Host entry are consistent', async () => {
   assert.match(patch, /name: dsh-update-watch/)
   const host = await read('index.js')
   assert.match(host, /export const name = 'update-watch'/)
-  assert.match(host, /export const inject = \[\]/)
-  assert.match(host, /export function apply\(\) \{\}/)
+  assert.match(host, /export const inject = \['connection', 'connection:authentication', 'webServer'\]/)
+  assert.match(host, /export function apply\(ctx\)/)
+  assert.match(host, /path: VERSION_ENDPOINT/)
+  assert.match(host, /const VERSION_ENDPOINT = '\/update-watch\/version'/)
   const client = await read('client.js')
   assert.match(client, /window\.__ModuleLoader__\.load\(\{/)
   assert.match(client, /id: 'dsh-update-watch'/)
   assert.match(client, /factory\(require\) \{/)
   const requires = [...client.matchAll(/require\('([^']+)'\)/g)].map(match => match[1])
-  assert.deepEqual(requires, ['react'])
+  assert.deepEqual(requires, ['react', 'react-dom'])
   assert.doesNotMatch(client, /appendChild\(|document\.body/)
+  assert.match(client, /plugins\.bundle\.config/)
+  assert.match(client, /plugins\.bundle\.settings/)
+  assert.match(client, /data-plugin-detail="\$\{PACKAGE_NAME\}"\] \[data-package-info\]/)
 })
 
 test('locale metadata and detail documents point at the preview image', async () => {
@@ -79,11 +84,18 @@ test('locale metadata and detail documents point at the preview image', async ()
 
 test('README and CHANGELOG describe the released version', async () => {
   const readme = await read('README.md')
+  const readmeZh = await read('README.zh-CN.md')
   const changelog = await read('CHANGELOG.md')
   assert.match(readme, /Update all/)
   assert.match(readme, /Settings → General/)
+  assert.match(readme, /My Plugins page/)
+  assert.match(readme, /Latest release/)
+  assert.match(readme, /Check again/)
+  assert.match(readmeZh, /插件页/)
+  assert.match(readmeZh, /最新发布/)
   assert.match(readme, /npm test/)
   assert.match(readme, /DeepSeek Harness update/)
+  assert.match(changelog, /^## Unreleased/m)
   assert.match(changelog, /^## 0\.4\.0/m)
   assert.match(changelog, /^## 0\.4\.2/m)
   assert.match(changelog, /^## 0\.4\.3/m)

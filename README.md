@@ -45,6 +45,7 @@ Restart Harness, or open the Web UI and refresh the page. Update Watch checks du
 - **Dismiss and update icon** — **Dismiss** hides ready updates until a newer version appears; those dismissals survive reloads. A row with an error or approval prompt is only hidden for the current window. When the notice is hidden or dismissed while updates are waiting, a small floating update icon with a count badge stays in the bottom-right corner; clicking it reopens the notice.
 - **Desktop Harness updater row** — on Desktop the notice also shows a **DeepSeek Harness update** row mirroring the built-in updater: available version, download percentage, verifying, installing, ready, failure and paused states, plus the active Stable, Development or Nightly channel when reported. The same row appears in **Settings → General → Version and updates**. **Open updater** opens the Desktop updater dialog; Update Watch never downloads or installs the Harness itself. Idle and checking states stay hidden unless the debugging toggle is on.
 - **Notification settings** — show or hide the floating notice, show or hide the small update icon, and reveal idle/checking Harness states for debugging. Every setting is persisted in `localStorage`.
+- **My Plugins page** — Update Watch's own plugin page has a **Settings** tab with the same background-check and notification settings as Settings → General → Version and updates, and the right-hand version rail shows a **Latest release** card with the npm status, **Check again**, last-checked time and latest version. It only links to the release; it never offers to replace a linked checkout.
 - **English and Chinese UI** — every message exists in both languages, with display metadata, an icon and a feature illustration.
 
 ## Install
@@ -102,6 +103,10 @@ Open **Settings → General → Version and updates** and find the Update Watch 
 
 Settings and persistent dismissals live in `localStorage` per browser origin; other open windows follow changes.
 
+### My Plugins page
+
+Open **Plugins → Installed → Update watch → Settings**. The same settings form appears there for background checks, intervals, prerelease versions, the floating notice, the update icon and the Desktop Harness rows. In the right-hand version rail, below the native **Current version**, **Code source** and **Package name** facts, a **Latest release** card shows the npm status, **Last checked at HH:MM**, **Latest version** and a **Check again** button. **Check again** calls the Host route `GET /update-watch/version?refresh=1`; the Host caches successful answers for five minutes and asks `https://registry.npmjs.org` then `https://registry.npmmirror.com`. The card reports up to date, update available, ahead of npm, not published on npm, or unreachable, and links to the GitHub release without offering an update action for the linked checkout. The card is not duplicated in the main settings column.
+
 ## 中文说明
 
 **Update Watch（更新监视）** 会在后台检查已安装 npm 插件的更新，通过右下角浮动提示提供 **更新** 和 **全部更新**，显示 Host 的实时步骤、构建脚本授权、错误与恢复结果。忽略后的更新版本会记住，直到出现更新版本；提示隐藏或忽略时，角落会保留一个小更新图标，点击可重新打开提示。
@@ -128,18 +133,18 @@ Updates use the same Host operation as the Plugins page (`updateBundle`) with th
 
 ## Privacy
 
-Update Watch asks your configured npm registry for published version metadata through the Host plugin manager. It sends no plugin names, paths or session data anywhere else. The Desktop Harness row reads the local preload updater state and calls its `open()`; the plugin itself has no analytics or telemetry and writes only the two `localStorage` keys above.
+Update Watch asks your configured npm registry for published version metadata through the Host plugin manager. When Update Watch's own plugin page is open, its version card asks the public npm registry for the latest `dsh-update-watch` release through the Host route `GET /update-watch/version`. It sends no plugin names, paths or session data anywhere else. The Desktop Harness row reads the local preload updater state and calls its `open()`; the plugin itself has no analytics or telemetry and writes only the two `localStorage` keys above.
 
 ## Development
 
-`client.js` is plain browser JavaScript loaded through the Harness module loader; `index.js` is a no-op Host half that makes the package a bundle. There is no build step and no runtime dependency.
+`client.js` is plain browser JavaScript loaded through the Harness module loader. `index.js` is the small Host half that makes the package a bundle and answers `GET /update-watch/version` for the plugin page's version card. There is no build step and no runtime dependency.
 
 ```sh
 npm test          # syntax checks and node --test
 npm run pack:check
 ```
 
-The 41-test suite loads `client.js` in a sandbox, drives the shared controller with a fake plugin manager and a fake Desktop updater bridge, renders the notice, indicator and settings card, and covers version selection, failure classification, partial lookup failures, timeouts, persistence, notification settings, update/approval/update-all/attention-row flows, Harness updater mirroring in the notice and Settings, the dismiss indicator, copy and slot registration. Manifest tests check the bundle patch, exports, locales, detail preview and metadata.
+The 57-test suite loads `client.js` in a sandbox, drives the shared controller with a fake plugin manager and a fake Desktop updater bridge, renders the notice, indicator and settings card, and covers version selection, failure classification, partial lookup failures, timeouts, persistence, notification settings, update/approval/update-all/attention-row flows, Harness updater mirroring in the notice and Settings, the dismiss indicator, copy and slot registration. The plugin-page tests cover the reused settings form and summary, the rail portal and cleanup, every version status, **Check again** refresh, English and Chinese copy, and isolation from other bundles. Host tests cover semver comparison, registry fallback, caching and the owner-only GET route. Manifest tests check the bundle patch, exports, locales, detail preview and metadata.
 
 ## Verify
 
@@ -147,6 +152,7 @@ The 41-test suite loads `client.js` in a sandbox, drives the shared controller w
 2. Install the package into the Desktop app or a Web profile and open **Plugins → Installed**; **Update watch** should be active.
 3. Open **Settings → General → Version and updates** and confirm the Update Watch rows, including **Check now**.
 4. When a newer registry plugin version is available, press **Update** and verify the row reports success, restart-required or the failure detail. If the Desktop updater reports a state, check the **DeepSeek Harness update** row and **Open updater**.
+5. Open **My Plugins → Update watch → Settings** and confirm the same form, the **Latest release** card in the right-hand rail with **Check again**, the last-checked time and the latest version. Press **Check again** and confirm the time updates.
 
 ### End-to-end update test
 

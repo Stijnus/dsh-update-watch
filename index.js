@@ -1,8 +1,77 @@
-/** Host half of Update Watch; the Client module owns the checks and rendering. */
+/**
+ * Host half of Update Watch.
+ *
+ * The Client module owns the background checks, the floating notice and the
+ * update flow. The Host only answers the version check shown on Update Watch's
+ * own My Plugins page, so adding this route does not change how Update Watch
+ * discovers or installs updates for other plugins.
+ */
+
+import { readFileSync } from 'node:fs'
+import { createVersionProbe } from './lib/version-check.js'
+
 export const name = 'update-watch'
 
-/** No Host services are required. */
-export const inject = []
+// `connection.admit()` resolves its credential verifier through the
+// `connection:authentication` sub-service, so a Host that splits the two
+// requires the caller to inject both names (colon form since DSH 0.4).
+export const inject = ['connection', 'connection:authentication', 'webServer']
 
-/** No Host-side behavior. */
-export function apply() {}
+/** Same-origin version endpoint for the My Plugins version card. */
+export const VERSION_ENDPOINT = '/update-watch/version'
+const PACKAGE_NAME = 'dsh-update-watch'
+const REPOSITORY_URL = 'https://github.com/Stijnus/dsh-update-watch'
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+
+/** Register the owner-only version check route. */
+export function apply(ctx) {
+  const versionProbe = createVersionProbe({
+    name: PACKAGE_NAME,
+    current: packageJson.version,
+    repository: REPOSITORY_URL,
+  })
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: VERSION_ENDPOINT,
+    handler: (request, response) => serveVersion(ctx, versionProbe, request, response),
+  }))
+}
+
+async function serveVersion(ctx, probe, request, response) {
+  const rejection = ownerRejection(ctx, request)
+  if (rejection) return respond(response, rejection.status, { reason: rejection.error })
+  if (request.method !== 'GET') return respond(response, 405, { reason: 'method-not-allowed' })
+  const url = new URL(request.url ?? VERSION_ENDPOINT, 'http://localhost')
+  try {
+    return respond(response, 200, await probe(url.searchParams.get('refresh') === '1'))
+  } catch {
+    return respond(response, 200, {
+      name: PACKAGE_NAME,
+      current: packageJson.version,
+      latest: null,
+      status: 'unreachable',
+      registry: null,
+      npmUrl: `https://www.npmjs.com/package/${PACKAGE_NAME}`,
+      releaseUrl: `${REPOSITORY_URL}/releases/latest`,
+      checkedAt: Date.now(),
+    })
+  }
+}
+
+function ownerRejection(ctx, request) {
+  const admission = ctx.connection.admit(request)
+  if ('rejection' in admission) {
+    return { status: admission.rejection, error: admission.rejection === 401 ? 'unauthorized' : 'forbidden' }
+  }
+  if (admission.peer.principal.kind !== 'owner') return { status: 403, error: 'forbidden' }
+  return null
+}
+
+function respond(response, status, payload) {
+  if (response.writableEnded || response.headersSent === true) return
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  })
+  response.end(JSON.stringify(payload))
+}

@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+## 0.4.4 — 2027-01-01
+
+### Added
+
+- **My Plugins page**: Update Watch now contributes a **Settings** tab on its own
+  plugin page, reusing the background-check and notification settings form, and
+  a **Latest release** version card in the right-hand version rail below the
+  native Current version / Code source / Package name facts. The card checks
+  the latest npm release through the Host route `GET /update-watch/version`
+  (owner-only, GET only, five-minute cache; **Check again** bypasses the cache
+  with `?refresh=1`), shows up-to-date / update-available / ahead /
+  unpublished / unreachable status, **Last checked at HH:MM** and **Latest
+  version**, and links to the GitHub release without replacing a linked copy.
+- Host `index.js` now injects `connection`, `connection:authentication` and
+  `webServer` to register that route; the Client background checks and update
+  flow are unchanged. `lib/version-check.js` is included in the published
+  `files`.
+- New tests: `test/version.test.mjs` (semver comparison, registry fallback,
+  statuses, caching, route owner/method guards) and `test/version-ui.test.mjs`
+  (bundle Settings form and summary, rail portal mount and cleanup, every
+  version status, **Check again** refresh, English and Chinese copy, other-bundle
+  isolation); updated client registration and manifest assertions (57 tests
+  total).
+
 ## 0.4.3 — 2027-01-01
 
 ### Changed

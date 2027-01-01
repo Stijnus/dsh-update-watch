@@ -73,11 +73,15 @@ function createSandbox(seed = {}) {
   assert.ok(definition, 'the client half registers through window.__ModuleLoader__.load')
   assert.equal(definition.id, 'dsh-update-watch')
   const react = makeReact()
+  const reactDom = {
+    createPortal: (children, container) => ({ type: 'portal', props: {}, children, container }),
+  }
   const module = definition.factory(name => {
     if (name === 'react') return react
+    if (name === 'react-dom') return reactDom
     throw new Error('unexpected require: ' + name)
   })
-  return { definition, module, react, store, window, document, windowListeners, documentListeners, test: module.__test }
+  return { definition, module, react, reactDom, store, window, document, windowListeners, documentListeners, test: module.__test }
 }
 
 function versionEntry(version, extra = {}) {
@@ -657,18 +661,26 @@ test('settings changes persist and reschedule; apply registers both slots and cl
   assert.equal(controller.getState().settings.intervalMinutes, 30)
   controller.dispose()
 
-  // apply() registers the overlay and settings card and starts the controller.
+  // apply() registers the overlay, settings card, plugin settings tab and version card; it starts the controller.
   const applyHarness = controllerHarness(sandbox, manager)
   t.after(() => { for (const effect of applyHarness.effects.reverse()) if (typeof effect === 'function') effect() })
   sandbox.module.apply(applyHarness.ctx)
-  same(applyHarness.registrations.map(entry => entry.spec.name).sort(), ['settings.general.group.updates.item', 'shell.overlay'])
+  same(applyHarness.registrations.map(entry => entry.spec.name).sort(), [
+    'plugins.bundle.config', 'plugins.bundle.settings', 'settings.general.group.updates.item', 'shell.overlay',
+  ])
   const notice = applyHarness.registrations.find(entry => entry.spec.name === 'shell.overlay')
   const settings = applyHarness.registrations.find(entry => entry.spec.name === 'settings.general.group.updates.item')
+  const bundleConfig = applyHarness.registrations.find(entry => entry.spec.name === 'plugins.bundle.config')
+  const bundleSettings = applyHarness.registrations.find(entry => entry.spec.name === 'plugins.bundle.settings')
   assert.equal(notice.spec.id, 'update-watch.notice')
   assert.equal(notice.spec.locale, 'update-watch')
   assert.equal(settings.spec.id, 'update-watch')
   assert.equal(settings.spec.order, 102)
   assert.equal(typeof settings.component, 'function')
+  assert.equal(bundleConfig.spec.key, 'dsh-update-watch')
+  assert.equal(typeof bundleConfig.component, 'function')
+  assert.equal(bundleSettings.spec.id, 'update-watch-version')
+  assert.equal(typeof bundleSettings.component, 'function')
   assert.ok(applyHarness.handlers.get('plugin-manager/changed')?.length >= 1)
   assert.ok(applyHarness.handlers.get('plugin-manager/update-state')?.length >= 1)
   for (const effect of applyHarness.effects.reverse()) if (typeof effect === 'function') effect()
@@ -1371,4 +1383,3 @@ test('debug setting reveals idle and checking Harness rows and persists', async 
   instance.controller.updateSettings({ showHarnessIdle: false })
   assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
 })
-
