@@ -27,7 +27,16 @@ with the new versions, one-click **Update** buttons and live progress.
 - **Dismiss** hides the current set of ready updates until a newer version of
   that plugin appears; those dismissals survive a page reload. A row with an error
   or build-script approval prompt is only hidden for the current window and
-  returns after a reload, so the prompt is never lost.
+  returns after a reload, so the prompt is never lost. On Desktop, **Dismiss** also
+  hides the current DeepSeek Harness updater state for this window until its
+  version or phase changes.
+- On Desktop, the notice also shows a **DeepSeek Harness update** row that mirrors
+  the built-in Desktop updater: available version, download percentage, verifying,
+  installing, ready, failure and paused states, plus the active Stable,
+  Development or Nightly channel when reported. **Open updater** opens the Desktop
+  updater dialog. Update Watch does not run its own Harness check and cannot
+  download or install the Harness; the Desktop shell keeps that confirmation and
+  installation. Web has no Desktop bridge, so no Harness row appears there.
 - A refresh button in the notice checks immediately. Rows in **Settings → General
   → Version and updates** also have **Check now**, the automatic-check switch, the interval,
   an option to include prereleases, and a way to show dismissed updates again.
@@ -55,6 +64,13 @@ registry the version was listed from and a request id, so the Host's progress
 events reach the row. Settings and persistent dismissals are stored in
 `localStorage` and are shared between open windows; a row hidden for the current
 window only (an error or approval prompt) is not stored.
+
+On Desktop, the Harness row mirrors the preload updater bridge
+`dshDesktop.updates` (protocol version 1): `status()` and `subscribe()` supply the
+updater presentation, the optional `channels` bridge supplies the active update
+channel, and **Open updater** calls `open()`. Update Watch never reads release
+feeds or selects a channel itself; a missing or different-protocol bridge leaves
+the row absent.
 
 Only profile bundles installed from a registry under their own name
 (`update: 'registry'`) are watched. Official bundles, and copies installed from a
@@ -94,8 +110,8 @@ step and no runtime dependency.
 npm test        # syntax checks and node --test
 ```
 
-The 32-test suite loads `client.js` in a sandbox, drives the shared controller
-with a fake plugin manager, renders the notice and settings card, and covers
-version selection, failure classification, partial lookup failures, timeouts,
-persistence, update/approval/update-all/attention-row flows, copy and slot
-registration.
+The 36-test suite loads `client.js` in a sandbox, drives the shared controller
+with a fake plugin manager and a fake Desktop updater bridge, renders the notice
+and settings card, and covers version selection, failure classification, partial
+lookup failures, timeouts, persistence, update/approval/update-all/attention-row
+flows, Harness updater mirroring, copy and slot registration.

@@ -1013,3 +1013,145 @@ test('starting an update clears the checking state left by a cancelled check', a
   await pending
   assert.equal(controller.getState().checking, false)
 })
+
+test('Desktop updater bridge detection requires protocol 1 and the full API', () => {
+  const sandbox = createSandbox()
+  assert.equal(sandbox.test.desktopUpdatesBridge(), undefined)
+  const updates = { status() {}, subscribe() {}, open() {} }
+  sandbox.window.dshDesktop = { protocolVersion: 2, updates }
+  assert.equal(sandbox.test.desktopUpdatesBridge(), undefined)
+  sandbox.window.dshDesktop = { protocolVersion: 1, updates: { status() {}, subscribe() {} } }
+  assert.equal(sandbox.test.desktopUpdatesBridge(), undefined)
+  sandbox.window.dshDesktop = { protocolVersion: 1, updates }
+  assert.equal(sandbox.test.desktopUpdatesBridge(), updates)
+  assert.equal(sandbox.test.desktopChannelsBridge(), undefined)
+  const channels = { get() {}, subscribe() {} }
+  sandbox.window.dshDesktop = { protocolVersion: 1, updates: { ...updates, channels } }
+  assert.equal(sandbox.test.desktopChannelsBridge(), channels)
+})
+
+test('Harness updater copy and visibility follow its presentation phases', () => {
+  const { test: helpers } = createSandbox()
+  const en = helpers.DICTIONARIES.en
+  const translate = (key, params = {}) => (en[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  const make = presentation => ({ presentation, failed: false, opening: false, channel: undefined })
+  assert.equal(helpers.harnessCountsAsUpdate(make({ phase: 'available', version: '1.0.0' })), true)
+  assert.equal(helpers.harnessCountsAsUpdate(make({ phase: 'error' })), false)
+  assert.equal(helpers.harnessMessage(make({ phase: 'available', version: '1.0.0' }), translate), 'DeepSeek Harness 1.0.0 is available.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'available' }), translate), 'DeepSeek Harness is available.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'downloading', version: '1.0.0', percent: 42.6 }), translate), 'Downloading DeepSeek Harness 1.0.0… 43% complete.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'verifying', version: '1.0.0' }), translate), 'Verifying DeepSeek Harness 1.0.0…')
+  assert.equal(helpers.harnessMessage(make({ phase: 'installing', version: '1.0.0' }), translate), 'Installing DeepSeek Harness 1.0.0…')
+  assert.equal(helpers.harnessMessage(make({ phase: 'ready', version: '1.0.0' }), translate), 'DeepSeek Harness 1.0.0 is ready to install.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'error' }), translate), 'The DeepSeek Harness update failed. Open the updater for details.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'idle', configurationError: 'format' }), translate), 'DeepSeek Harness updates are paused. Open the updater for details.')
+  assert.equal(helpers.harnessMessage({ presentation: undefined, failed: true }, translate), 'DeepSeek Harness update status is unavailable.')
+  assert.equal(helpers.harnessChannel({ channel: { channel: 'nightly' } }, translate), 'Update channel: Nightly')
+  assert.equal(helpers.harnessChannel({ channel: { channel: 'develop' } }, translate), 'Update channel: Development')
+  assert.equal(helpers.harnessChannel({ channel: { channel: 'stable' } }, translate), 'Update channel: Stable')
+  assert.equal(helpers.harnessShown({ harness: null, harnessMuted: undefined }), false)
+  const checking = make({ phase: 'checking' })
+  assert.equal(helpers.harnessShown({ harness: checking, harnessMuted: undefined }), false)
+  const available = make({ phase: 'available', version: '1.0.0' })
+  assert.equal(helpers.harnessShown({ harness: available, harnessMuted: undefined }), true)
+  assert.equal(helpers.harnessAttention({ harness: available, harnessMuted: undefined }), true)
+  assert.equal(helpers.harnessShown({ harness: available, harnessMuted: 'available|1.0.0||' }), false)
+  const failed = { presentation: undefined, failed: true, opening: false, channel: undefined }
+  assert.equal(helpers.harnessShown({ harness: failed, harnessMuted: undefined }), true)
+  assert.equal(helpers.harnessAttention({ harness: failed, harnessMuted: undefined }), false)
+})
+
+test('controller mirrors Desktop updater status, channel, open() and dismissal', async t => {
+  const sandbox = createSandbox()
+  let pushed
+  let opened = 0
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'available', version: '0.5.0' }),
+      subscribe(listener) { pushed = listener; return () => { pushed = undefined } },
+      open: async () => { opened += 1 },
+      channels: {
+        get: async () => ({ channel: 'develop', unlocked: false, changing: false }),
+        subscribe() { return () => {} },
+      },
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const { controller } = controllerHarness(sandbox, manager)
+  t.after(() => controller.dispose())
+  controller.start()
+  await delay(0)
+  let state = controller.getState()
+  assert.equal(state.harness.presentation.phase, 'available')
+  assert.equal(state.harness.presentation.version, '0.5.0')
+  assert.equal(state.harness.channel.channel, 'develop')
+  assert.equal(sandbox.test.harnessAttention(state), true)
+  controller.openHarnessUpdater()
+  await delay(0)
+  assert.equal(opened, 1)
+  assert.equal(controller.getState().harness.opening, false)
+  pushed({ phase: 'downloading', version: '0.5.0', percent: 42 })
+  state = controller.getState()
+  assert.equal(state.harness.presentation.phase, 'downloading')
+  controller.dismissAll()
+  state = controller.getState()
+  assert.equal(state.harnessMuted, 'downloading|0.5.0||')
+  assert.equal(sandbox.test.harnessShown(state), false)
+  assert.equal(sandbox.test.harnessAttention(state), false)
+  pushed({ phase: 'available', version: '0.6.0' })
+  state = controller.getState()
+  assert.equal(sandbox.test.harnessShown(state), true)
+  controller.dispose()
+  assert.equal(pushed, undefined)
+})
+
+test('notice renders the Desktop Harness row and opens the updater from it', async t => {
+  const sandbox = createSandbox()
+  let pushed
+  let opened = 0
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'available', version: '0.5.0' }),
+      subscribe(listener) { pushed = listener; return () => { pushed = undefined } },
+      open: async () => { opened += 1 },
+      channels: {
+        get: async () => ({ channel: 'develop', unlocked: false, changing: false }),
+        subscribe() { return () => {} },
+      },
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  await delay(0)
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  const notice = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(typeof notice, 'object')
+  const text = collectText(notice).join(' ')
+  assert.match(text, /Updates available/)
+  assert.match(text, /DeepSeek Harness update/)
+  assert.match(text, /DeepSeek Harness 0\.5\.0 is available\./)
+  assert.match(text, /Update channel: Development/)
+  const harnessRows = findAll(notice, node => node.props !== undefined && node.props['data-update-watch-harness'] !== undefined)
+  assert.equal(harnessRows.length, 1)
+  assert.equal(findAll(notice, node => node.props !== undefined && node.props['data-update-watch-item'] !== undefined).length, 0)
+  const button = findAll(notice, node => node.type === 'button' && collectText(node).join(' ') === 'Open updater')[0]
+  assert.ok(button)
+  button.props.onClick()
+  await delay(0)
+  assert.equal(opened, 1)
+  pushed({ phase: 'downloading', version: '0.5.0', percent: 42 })
+  const progress = instance.UpdateWatchNotice({ t: translate })
+  assert.match(collectText(progress).join(' '), /Downloading DeepSeek Harness 0\.5\.0… 42% complete\./)
+  instance.controller.dismissAll()
+  assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
+  same(instance.controller.getState().dismissed, {})
+  pushed({ phase: 'available', version: '0.6.0' })
+  const newer = instance.UpdateWatchNotice({ t: translate })
+  assert.match(collectText(newer).join(' '), /DeepSeek Harness 0\.6\.0 is available\./)
+})

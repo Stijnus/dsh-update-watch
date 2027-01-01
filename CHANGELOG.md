@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 — 2027-01-01
+
+### Added
+
+- Desktop-only **DeepSeek Harness update** row in the floating notice mirroring
+  the built-in Desktop updater state: available version, download percentage,
+  verifying, installing, ready, failure and paused states, plus the active
+  Stable, Development or Nightly channel when reported. **Open updater** opens
+  the Desktop updater dialog.
+- The notice title and count include a mirroring Harness update; Dismiss hides the
+  current Harness updater state for the window until its version or phase changes
+  without touching plugin dismissals; a newer Harness version shows again.
+- Four new tests for bridge detection, phase copy, controller mirroring and the
+  rendered row (36 total).
+
+### Notes
+
+- Update Watch does not run its own DeepSeek Harness check and never downloads or
+  installs the Harness; the Desktop updater owns checking, channel selection and
+  installation. The row stays absent in Web and on Desktop preloads without the
+  protocol-1 bridge.
 ## 0.2.0 — 2027-01-01
 
 ### Fixed

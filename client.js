@@ -110,6 +110,22 @@ window.__ModuleLoader__.load({
         settingsDismissed: 'Dismissed updates',
         settingsDismissedDesc: 'Dismissed updates stay hidden until a newer version arrives. Hidden: {count}.',
         settingsResetDismissed: 'Show dismissed updates again',
+        titleUpdates: 'Updates available',
+        harnessTitle: 'DeepSeek Harness update',
+        harnessAvailable: 'DeepSeek Harness{version} is available.',
+        harnessDownloading: 'Downloading DeepSeek Harness{version}… {percent}% complete.',
+        harnessVerifying: 'Verifying DeepSeek Harness{version}…',
+        harnessInstalling: 'Installing DeepSeek Harness{version}…',
+        harnessReady: 'DeepSeek Harness{version} is ready to install.',
+        harnessError: 'The DeepSeek Harness update failed. Open the updater for details.',
+        harnessConfiguration: 'DeepSeek Harness updates are paused. Open the updater for details.',
+        harnessStatusFailed: 'DeepSeek Harness update status is unavailable.',
+        harnessOpenUpdater: 'Open updater',
+        harnessOpening: 'Opening updater…',
+        harnessChannel: 'Update channel: {channel}',
+        channelStable: 'Stable',
+        channelDevelop: 'Development',
+        channelNightly: 'Nightly',
       },
       zh: {
         title: '有可用的插件更新',
@@ -165,6 +181,22 @@ window.__ModuleLoader__.load({
         settingsDismissed: '已忽略的更新',
         settingsDismissedDesc: '已忽略的更新会保持隐藏，直到出现更新版本。已隐藏：{count} 个。',
         settingsResetDismissed: '重新显示已忽略的更新',
+        titleUpdates: '有可用的更新',
+        harnessTitle: 'DeepSeek Harness 更新',
+        harnessAvailable: 'DeepSeek Harness{version} 可更新。',
+        harnessDownloading: '正在下载 DeepSeek Harness{version}… 已完成 {percent}%。',
+        harnessVerifying: '正在校验 DeepSeek Harness{version}…',
+        harnessInstalling: '正在安装 DeepSeek Harness{version}…',
+        harnessReady: 'DeepSeek Harness{version} 已准备好安装。',
+        harnessError: 'DeepSeek Harness 更新失败。打开更新器查看详情。',
+        harnessConfiguration: 'DeepSeek Harness 更新已暂停。打开更新器查看详情。',
+        harnessStatusFailed: '无法获取 DeepSeek Harness 更新状态。',
+        harnessOpenUpdater: '打开更新器',
+        harnessOpening: '正在打开更新器…',
+        harnessChannel: '更新渠道：{channel}',
+        channelStable: '正式版',
+        channelDevelop: '开发版',
+        channelNightly: '每日构建',
       },
     }
 
@@ -358,6 +390,117 @@ window.__ModuleLoader__.load({
         && muted[item.name + '@' + item.to] !== true)
     }
 
+    /** The Desktop preload carrier; absent in a Web browser. */
+    function desktopCarrier() {
+      try {
+        const scope = typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : undefined
+        if (scope === undefined || scope === null) return undefined
+        const carrier = scope.dshDesktop
+        if (carrier === undefined || carrier === null || carrier.protocolVersion !== 1) return undefined
+        return carrier
+      } catch (_error) {
+        return undefined
+      }
+    }
+
+    /** The Desktop updater's read/open bridge, when this is the Desktop app. */
+    function desktopUpdatesBridge() {
+      const carrier = desktopCarrier()
+      const updates = carrier === undefined || carrier.updates === undefined ? undefined : carrier.updates
+      if (updates === undefined || updates === null) return undefined
+      if (typeof updates.status !== 'function' || typeof updates.subscribe !== 'function' || typeof updates.open !== 'function') return undefined
+      return updates
+    }
+
+    /** The Desktop updater's channel read bridge, when available. */
+    function desktopChannelsBridge() {
+      const carrier = desktopCarrier()
+      const channels = carrier === undefined || carrier.updates === undefined || carrier.updates === null
+        ? undefined : carrier.updates.channels
+      if (channels === undefined || channels === null) return undefined
+      if (typeof channels.get !== 'function' || typeof channels.subscribe !== 'function') return undefined
+      return channels
+    }
+
+    function harnessSignature(harness) {
+      if (harness === undefined || harness === null) return ''
+      const presentation = harness.presentation
+      if (presentation !== undefined && presentation !== null) {
+        const phase = typeof presentation.phase === 'string' ? presentation.phase : ''
+        const version = typeof presentation.version === 'string' ? presentation.version : ''
+        const failure = typeof presentation.failure === 'string' ? presentation.failure : ''
+        const configuration = typeof presentation.configurationError === 'string' ? presentation.configurationError : ''
+        return phase + '|' + version + '|' + failure + '|' + configuration
+      }
+      return harness.failed === true ? 'failed' : ''
+    }
+
+    /** Whether the Harness updater state deserves a row right now. */
+    function harnessShown(state) {
+      const harness = state.harness
+      if (harness === undefined || harness === null) return false
+      const signature = harnessSignature(harness)
+      if (signature === '' || signature === state.harnessMuted) return false
+      const presentation = harness.presentation
+      if (presentation !== undefined && presentation !== null) {
+        if (presentation.configurationError !== undefined) return true
+        return presentation.phase !== 'idle' && presentation.phase !== 'checking'
+      }
+      return harness.failed === true
+    }
+
+    /** Whether the Harness state alone should make the floating notice appear. */
+    function harnessAttention(state) {
+      if (!harnessShown(state)) return false
+      const presentation = state.harness.presentation
+      return presentation !== undefined && presentation !== null
+    }
+
+    /** Whether the Harness state represents an available or progressing update. */
+    function harnessCountsAsUpdate(harness) {
+      if (harness === undefined || harness === null) return false
+      const presentation = harness.presentation
+      if (presentation === undefined || presentation === null) return false
+      if (presentation.configurationError !== undefined) return false
+      return presentation.phase === 'available' || presentation.phase === 'ready'
+        || presentation.phase === 'downloading' || presentation.phase === 'verifying'
+        || presentation.phase === 'installing'
+    }
+
+    /** The localized line describing the Harness updater state. */
+    function harnessMessage(harness, translate) {
+      if (harness === undefined || harness === null) return ''
+      const presentation = harness.presentation
+      if (presentation !== undefined && presentation !== null) {
+        if (presentation.configurationError !== undefined) return translate('harnessConfiguration')
+        const version = typeof presentation.version === 'string' && presentation.version !== ''
+          ? ' ' + presentation.version : ''
+        const rawPercent = typeof presentation.percent === 'number' && Number.isFinite(presentation.percent)
+          ? Math.max(0, Math.min(100, Math.round(presentation.percent))) : 0
+        switch (presentation.phase) {
+          case 'available': return translate('harnessAvailable', { version })
+          case 'downloading': return translate('harnessDownloading', { version, percent: String(rawPercent) })
+          case 'verifying': return translate('harnessVerifying', { version })
+          case 'installing': return translate('harnessInstalling', { version })
+          case 'ready': return translate('harnessReady', { version })
+          case 'error': return translate('harnessError')
+          default: return ''
+        }
+      }
+      return harness.failed === true ? translate('harnessStatusFailed') : ''
+    }
+
+    /** The active Desktop update channel, as a row caption, when known. */
+    function harnessChannel(harness, translate) {
+      if (harness === undefined || harness === null) return ''
+      const channelState = harness.channel
+      if (channelState === undefined || channelState === null) return ''
+      const channel = channelState.channel
+      if (channel !== 'stable' && channel !== 'develop' && channel !== 'nightly') return ''
+      const key = channel === 'stable' ? 'channelStable' : channel === 'develop' ? 'channelDevelop' : 'channelNightly'
+      return translate('harnessChannel', { channel: translate(key) })
+    }
+
     function stepText(step, item, translate) {
       switch (step) {
         case 'checking': return translate('stepChecking', { version: item.to })
@@ -537,6 +680,8 @@ window.__ModuleLoader__.load({
         settings: readSettings(),
         dismissed: readDismissed(),
         muted: {},
+        harness: null,
+        harnessMuted: undefined,
         checking: false,
         lastCheckedAt: null,
         checkError: null,
@@ -575,6 +720,14 @@ window.__ModuleLoader__.load({
         for (const listener of [...listeners]) {
           try { listener() } catch (_error) { /* A broken listener must not stop others. */ }
         }
+      }
+
+      function patchHarness(patch) {
+        if (disposed) return
+        const current = state.harness === undefined || state.harness === null
+          ? { presentation: undefined, failed: false, opening: false, channel: undefined }
+          : state.harness
+        setState({ harness: { ...current, ...patch } })
       }
 
       function clearNoticeTimer() {
@@ -906,14 +1059,21 @@ window.__ModuleLoader__.load({
           else nextDismissed[item.name] = item.to
         }
         const trimmed = trimDismissed(nextDismissed)
+        const signature = harnessSignature(state.harness)
         writeJSON(DISMISSED_KEY, trimmed)
         clearNoticeTimer()
-        setState({ dismissed: trimmed, muted: nextMuted, notice: null, checkError: null })
+        setState({
+          dismissed: trimmed,
+          muted: nextMuted,
+          harnessMuted: signature === '' ? state.harnessMuted : signature,
+          notice: null,
+          checkError: null,
+        })
       }
 
       function resetDismissed() {
         writeJSON(DISMISSED_KEY, {})
-        setState({ dismissed: {}, muted: {} })
+        setState({ dismissed: {}, muted: {}, harnessMuted: undefined })
       }
 
       function updateSettings(patch) {
@@ -934,6 +1094,27 @@ window.__ModuleLoader__.load({
         if (next.autoCheck && (autoEnabled || prereleaseChanged)) {
           scheduleFollowupCheck(150, { force: true, reason: 'settings' })
         }
+      }
+
+      function openHarnessUpdater() {
+        if (disposed) return
+        const updatesBridge = desktopUpdatesBridge()
+        if (updatesBridge === undefined) return
+        const current = state.harness
+        if (current !== undefined && current !== null && current.opening === true) return
+        patchHarness({ opening: true })
+        let pending
+        try {
+          pending = updatesBridge.open()
+        } catch (_error) {
+          patchHarness({ opening: false, failed: true })
+          return
+        }
+        Promise.resolve(pending).then(() => {
+          if (!disposed) patchHarness({ opening: false })
+        }, () => {
+          if (!disposed) patchHarness({ opening: false, failed: true })
+        })
       }
 
       function openPlugins() {
@@ -986,6 +1167,50 @@ window.__ModuleLoader__.load({
           }
         } catch (_error) {
           // Forwarded events are optional; timers and focus checks still run.
+        }
+        const updatesBridge = desktopUpdatesBridge()
+        if (updatesBridge !== undefined) {
+          let received = false
+          try {
+            const off = updatesBridge.subscribe(presentation => {
+              if (disposed) return
+              received = true
+              patchHarness({ presentation, failed: false })
+            })
+            if (typeof off === 'function') teardowns.push(off)
+          } catch (_error) { /* Preload bridge is optional. */ }
+          let pending
+          try {
+            pending = updatesBridge.status()
+          } catch (_error) {
+            pending = Promise.reject(_error)
+          }
+          Promise.resolve(pending).then(presentation => {
+            if (!disposed && !received) patchHarness({ presentation, failed: false })
+          }, () => {
+            if (!disposed && !received) patchHarness({ failed: true })
+          })
+        }
+        const channelsBridge = desktopChannelsBridge()
+        if (channelsBridge !== undefined) {
+          let receivedChannel = false
+          try {
+            const off = channelsBridge.subscribe(channelState => {
+              if (disposed) return
+              receivedChannel = true
+              patchHarness({ channel: channelState })
+            })
+            if (typeof off === 'function') teardowns.push(off)
+          } catch (_error) { /* Channel observation is optional. */ }
+          let pendingChannel
+          try {
+            pendingChannel = channelsBridge.get()
+          } catch (_error) {
+            pendingChannel = Promise.reject(_error)
+          }
+          Promise.resolve(pendingChannel).then(channelState => {
+            if (!disposed && !receivedChannel) patchHarness({ channel: channelState })
+          }, () => { /* Older preloads without channel state keep the row. */ })
         }
         const onFocusOrVisible = () => {
           if (doc !== undefined && doc.visibilityState !== 'visible') return
@@ -1088,6 +1313,7 @@ window.__ModuleLoader__.load({
         updateSettings,
         openPlugins,
         openBundle,
+        openHarnessUpdater,
       }
     }
 
@@ -1123,6 +1349,8 @@ window.__ModuleLoader__.load({
       'border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-1,rgba(127,127,127,.06));',
       'border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.18))}',
       '.uw-row-main{min-width:0;display:flex;flex-direction:column;gap:1px}',
+      '.uw-harness-title{font-size:13px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary,inherit)}',
+      '.uw-harness-text{font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit);overflow-wrap:anywhere}',
       '.uw-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:0;border:0;background:none;text-align:left;',
       'font-family:inherit;line-height:1.35;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}',
       '.uw-name:hover{text-decoration:underline}',
@@ -1283,11 +1511,20 @@ window.__ModuleLoader__.load({
           const cardRef = useRef(null)
           const visible = visibleUpdates(state)
           const notice = state.notice
-          if (visible.length === 0 && notice === null) return null
+          const harnessVisible = harnessShown(state)
+          const harnessNeedsAttention = harnessAttention(state)
+          if (visible.length === 0 && notice === null && !harnessNeedsAttention) return null
           const blocking = state.busy !== null || state.batch !== null
           const checking = state.checking === true
+          const harness = state.harness
+          const harnessIsUpdate = harnessVisible && harnessCountsAsUpdate(harness)
+          const harnessText = harnessVisible ? harnessMessage(harness, translate) : ''
+          const harnessChannelText = harnessVisible ? harnessChannel(harness, translate) : ''
           const cleanCount = visible.filter(item => state.rows[item.name] === undefined).length
-          const titleText = visible.length > 0 ? translate('title') : translate('titleIdle')
+          const totalCount = visible.length + (harnessIsUpdate ? 1 : 0)
+          const titleText = harnessIsUpdate
+            ? translate('titleUpdates')
+            : visible.length > 0 ? translate('title') : translate('titleIdle')
           const subtitle = checking
             ? translate('checking')
             : state.lastCheckedAt === null
@@ -1309,11 +1546,13 @@ window.__ModuleLoader__.load({
             ? translate(notice.key, notice.params === undefined ? {} : notice.params)
             : progressText !== ''
               ? progressText
-              : checking
-                ? translate('checking')
-                : visible.length > 0
-                  ? translate('countAria', { count: String(visible.length) })
-                  : ''
+              : harnessText !== ''
+                ? harnessText
+                : checking
+                  ? translate('checking')
+                  : totalCount > 0
+                    ? translate('countAria', { count: String(totalCount) })
+                    : ''
           const focusCard = () => {
             const node = cardRef.current
             if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
@@ -1387,6 +1626,29 @@ window.__ModuleLoader__.load({
             )
           }
 
+          const renderHarnessRow = () => {
+            const harnessState = state.harness
+            const opening = harnessState !== undefined && harnessState !== null && harnessState.opening === true
+            return h('div', {
+              key: 'harness',
+              className: 'uw-row uw-harness',
+              'data-update-watch-harness': '',
+            },
+              h('div', { className: 'uw-row-main' },
+                h('div', { className: 'uw-harness-title' }, translate('harnessTitle')),
+                h('div', { className: 'uw-harness-text' }, harnessText),
+                harnessChannelText === '' ? null : h('div', { className: 'uw-pkg' }, harnessChannelText),
+              ),
+              h('div', { className: 'uw-row-action' },
+                h('button', {
+                  type: 'button', className: 'uw-primary', disabled: opening,
+                  'aria-busy': opening ? 'true' : undefined,
+                  onClick: () => { controller.openHarnessUpdater() },
+                }, opening ? translate('harnessOpening') : translate('harnessOpenUpdater')),
+              ),
+            )
+          }
+
           const onKeyDown = event => {
             if (event.key === 'Escape' && !blocking) {
               event.stopPropagation()
@@ -1407,11 +1669,11 @@ window.__ModuleLoader__.load({
                 h('div', { style: { minWidth: 0 } },
                   h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
                     h('span', { className: 'uw-title' }, titleText),
-                    visible.length > 0
+                    totalCount > 0
                       ? h('span', {
                         className: 'uw-count',
-                        'aria-label': translate('countAria', { count: String(visible.length) }),
-                      }, String(visible.length))
+                        'aria-label': translate('countAria', { count: String(totalCount) }),
+                      }, String(totalCount))
                       : null,
                   ),
                   subtitle === null ? null : h('div', { className: 'uw-sub' }, subtitle),
@@ -1430,7 +1692,11 @@ window.__ModuleLoader__.load({
                 }, '×'),
               ),
             ),
-            visible.length > 0 ? h('div', { className: 'uw-list' }, visible.map(renderRow)) : null,
+            visible.length > 0 || harnessVisible
+              ? h('div', { className: 'uw-list' },
+                harnessVisible ? renderHarnessRow() : null,
+                ...visible.map(renderRow))
+              : null,
             notice === null ? null : h('div', {
               className: 'uw-notice', 'data-tone': notice.tone,
             }, translate(notice.key, notice.params === undefined ? {} : notice.params)),
@@ -1591,6 +1857,8 @@ window.__ModuleLoader__.load({
         trimDismissed, sameSettings, sameDismissed, installable, updateCandidate, failedChange,
         pendingUpdateBuilds, changeReason, outcomeOfUpdate, visibleUpdates, stepText,
         newRequestId, findUpdates, checkWithTimeout, raceTimeout, createWatchController, errorMessage, truncate,
+        desktopCarrier, desktopUpdatesBridge, desktopChannelsBridge, harnessSignature, harnessShown,
+        harnessAttention, harnessCountsAsUpdate, harnessMessage, harnessChannel,
         getInstance: () => testInstance,
       },
     }
