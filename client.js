@@ -126,8 +126,6 @@ window.__ModuleLoader__.load({
         channelStable: 'Stable',
         channelDevelop: 'Development',
         channelNightly: 'Nightly',
-        harnessIdle: 'No DeepSeek Harness update is pending.',
-        harnessChecking: 'Checking for DeepSeek Harness updates…',
         harnessCheckError: 'Could not check for DeepSeek Harness updates. Open the updater for details.',
       },
       zh: {
@@ -200,8 +198,6 @@ window.__ModuleLoader__.load({
         channelStable: '正式版',
         channelDevelop: '开发版',
         channelNightly: '每日构建',
-        harnessIdle: '当前没有待处理的 DeepSeek Harness 更新。',
-        harnessChecking: '正在检查 DeepSeek Harness 更新…',
         harnessCheckError: '无法检查 DeepSeek Harness 更新。打开更新器查看详情。',
       },
     }
@@ -441,18 +437,22 @@ window.__ModuleLoader__.load({
       return harness.failed === true ? 'failed' : ''
     }
 
-    /** Whether the Harness updater state deserves a row right now. */
-    function harnessShown(state) {
-      const harness = state.harness
+    /** Whether the Harness updater has a state worth reporting (not idle or checking). */
+    function harnessReported(harness) {
       if (harness === undefined || harness === null) return false
-      const signature = harnessSignature(harness)
-      if (signature === '' || signature === state.harnessMuted) return false
       const presentation = harness.presentation
       if (presentation !== undefined && presentation !== null) {
         if (presentation.configurationError !== undefined) return true
         return presentation.phase !== 'idle' && presentation.phase !== 'checking'
       }
       return harness.failed === true
+    }
+
+    /** Whether the Harness updater state deserves a row in the notice right now. */
+    function harnessShown(state) {
+      if (!harnessReported(state.harness)) return false
+      const signature = harnessSignature(state.harness)
+      return signature !== '' && signature !== state.harnessMuted
     }
 
     /** Whether the Harness state alone should make the floating notice appear. */
@@ -484,8 +484,6 @@ window.__ModuleLoader__.load({
         const rawPercent = typeof presentation.percent === 'number' && Number.isFinite(presentation.percent)
           ? Math.max(0, Math.min(100, Math.round(presentation.percent))) : 0
         switch (presentation.phase) {
-          case 'idle': return translate('harnessIdle')
-          case 'checking': return translate('harnessChecking')
           case 'available': return translate('harnessAvailable', { version })
           case 'downloading': return translate('harnessDownloading', { version, percent: String(rawPercent) })
           case 'verifying': return translate('harnessVerifying', { version })
@@ -1762,7 +1760,7 @@ window.__ModuleLoader__.load({
             checkStatus = translate('settingsNone')
           }
           const rows = []
-          if (state.harness !== undefined && state.harness !== null) {
+          if (harnessReported(state.harness)) {
             const harnessState = state.harness
             const harnessMessageText = harnessMessage(harnessState, translate)
             const harnessChannelText = harnessChannel(harnessState, translate)
@@ -1894,8 +1892,8 @@ window.__ModuleLoader__.load({
         trimDismissed, sameSettings, sameDismissed, installable, updateCandidate, failedChange,
         pendingUpdateBuilds, changeReason, outcomeOfUpdate, visibleUpdates, stepText,
         newRequestId, findUpdates, checkWithTimeout, raceTimeout, createWatchController, errorMessage, truncate,
-        desktopCarrier, desktopUpdatesBridge, desktopChannelsBridge, harnessSignature, harnessShown,
-        harnessAttention, harnessCountsAsUpdate, harnessMessage, harnessChannel,
+        desktopCarrier, desktopUpdatesBridge, desktopChannelsBridge, harnessSignature, harnessReported,
+        harnessShown, harnessAttention, harnessCountsAsUpdate, harnessMessage, harnessChannel,
         getInstance: () => testInstance,
       },
     }

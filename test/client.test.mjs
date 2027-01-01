@@ -1043,8 +1043,13 @@ test('Harness updater copy and visibility follow its presentation phases', () =>
   assert.equal(helpers.harnessMessage(make({ phase: 'verifying', version: '1.0.0' }), translate), 'Verifying DeepSeek Harness 1.0.0…')
   assert.equal(helpers.harnessMessage(make({ phase: 'installing', version: '1.0.0' }), translate), 'Installing DeepSeek Harness 1.0.0…')
   assert.equal(helpers.harnessMessage(make({ phase: 'ready', version: '1.0.0' }), translate), 'DeepSeek Harness 1.0.0 is ready to install.')
-  assert.equal(helpers.harnessMessage(make({ phase: 'idle' }), translate), 'No DeepSeek Harness update is pending.')
-  assert.equal(helpers.harnessMessage(make({ phase: 'checking' }), translate), 'Checking for DeepSeek Harness updates…')
+  assert.equal(helpers.harnessReported(make({ phase: 'idle' })), false)
+  assert.equal(helpers.harnessReported(make({ phase: 'checking' })), false)
+  assert.equal(helpers.harnessReported(make({ phase: 'available', version: '1.0.0' })), true)
+  assert.equal(helpers.harnessReported(make({ phase: 'error' })), true)
+  assert.equal(helpers.harnessReported({ presentation: undefined, failed: true }), true)
+  assert.equal(helpers.harnessMessage(make({ phase: 'idle' }), translate), '')
+  assert.equal(helpers.harnessMessage(make({ phase: 'checking' }), translate), '')
   assert.equal(helpers.harnessMessage(make({ phase: 'error' }), translate), 'The DeepSeek Harness update failed. Open the updater for details.')
   assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
   assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check-network' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
@@ -1208,4 +1213,43 @@ test('Settings shows the mirrored Harness row on Desktop and hides it in Web', a
   openButton.props.onClick()
   await delay(0)
   assert.equal(opened, 1)
+})
+
+test('idle and checking Harness states stay out of the notice and Settings', async t => {
+  const sandbox = createSandbox()
+  let pushed
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'checking' }),
+      subscribe(listener) { pushed = listener; return () => { pushed = undefined } },
+      open: async () => {},
+    },
+  }
+  const manager = createManager({
+    listBundles: { ok: true, value: [bundleEntry('foo', '1.0.0')] },
+    versions: { foo: listed([versionEntry('1.1.0')]) },
+  })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  await delay(0)
+  await instance.controller.checkNow()
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  const harnessRows = node => findAll(node, item => item.props !== undefined && item.props['data-update-watch-harness'] !== undefined).length
+  const settingsRows = node => findAll(node, item => item.props !== undefined && item.props['data-update-watch-harness-settings'] !== undefined).length
+  // A plugin update keeps the notice visible; the checking Harness state adds no row.
+  let notice = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(typeof notice, 'object')
+  assert.equal(harnessRows(notice), 0)
+  assert.equal(settingsRows(instance.UpdateWatchSettings({ t: translate })), 0)
+  pushed({ phase: 'idle' })
+  notice = instance.UpdateWatchNotice({ t: translate })
+  assert.equal(harnessRows(notice), 0)
+  assert.equal(settingsRows(instance.UpdateWatchSettings({ t: translate })), 0)
+  pushed({ phase: 'available', version: '1.0.0' })
+  assert.equal(harnessRows(instance.UpdateWatchNotice({ t: translate })), 1)
+  assert.equal(settingsRows(instance.UpdateWatchSettings({ t: translate })), 1)
 })

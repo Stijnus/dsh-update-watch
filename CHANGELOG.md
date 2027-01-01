@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 — 2027-01-01
+
+### Changed
+
+- Idle and checking DeepSeek Harness updater states now stay hidden in Settings
+  as well as in the notice; the Harness row appears only for available,
+  downloading, verifying, installing, ready, failure or paused states (Settings
+  also keeps a failed status lookup visible). One new test (38 total).
 ## 0.3.1 — 2027-01-01
 
 ### Added
