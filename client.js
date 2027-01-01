@@ -25,6 +25,8 @@ window.__ModuleLoader__.load({
 
     const NS = 'update-watch'
     const VERSION_ENDPOINT = '/update-watch/version'
+    const COMPAT_ENDPOINT = '/update-watch/compat'
+    const COMPAT_CANDIDATE_ENDPOINT = '/update-watch/compat/candidate'
     const PACKAGE_NAME = 'dsh-update-watch'
     /** First check after startup, so booting and freshly installing stay calm. */
     const STARTUP_DELAY_MS = 2500
@@ -51,6 +53,8 @@ window.__ModuleLoader__.load({
     const DISMISSED_KEY = 'dsh-update-watch:dismissed:v1'
     /** At most this many dismissed name@version entries are kept. */
     const DISMISSED_LIMIT = 80
+    /** Upper bound for the stable-compatibility lookup before offering a plugin update. */
+    const CANDIDATE_COMPAT_TIMEOUT_MS = 8 * 1000
 
     const DEFAULT_SETTINGS = Object.freeze({
       autoCheck: true,
@@ -132,6 +136,34 @@ window.__ModuleLoader__.load({
         channelStable: 'Stable',
         channelDevelop: 'Development',
         channelNightly: 'Nightly',
+        channelRowTitle: 'Update channel',
+        channelRowDesc: 'Stable is suitable for everyday use. Development offers early access to new features but may be unstable.',
+        channelStableCheck: 'Stable compatibility',
+        channelStableChecking: 'Checking plugin compatibility with Stable…',
+        channelStableOk: 'All enabled plugins support Stable {version}.',
+        channelStableBlocked: '{count} enabled plugin(s) do not support Stable {version}.',
+        channelStableFailed: 'Could not check Stable compatibility: {message}',
+        channelStableUnknown: 'Stable compatibility has not been checked yet.',
+        channelCheckAgain: 'Check again',
+        channelCheckingTarget: 'Checking plugin compatibility with {channel}…',
+        channelWarnTitle: 'Switch to {channel}?',
+        channelWarnBody: '{count} enabled plugin(s) do not support {channel} {version}. They would be disabled when DeepSeek Harness runs that build:',
+        channelWarnUnverifiedTitle: 'Plugin compatibility could not be verified',
+        channelWarnUnverifiedBody: 'Could not check enabled plugins against {channel}: {message}',
+        channelWarnSwitchAnyway: 'Switch anyway',
+        channelWarnCancel: 'Cancel',
+        channelApplying: 'Switching…',
+        channelApplied: 'Update channel changed to {channel}.',
+        channelSwitchFailed: 'Could not change the update channel: {message}',
+        channelUnavailable: 'Unavailable',
+        channelError: 'Could not apply update settings. Open the desktop update indicator for details.',
+        channelReasonSave: 'Could not save',
+        channelReasonUncertain: 'Settings save outcome is unknown',
+        channelReasonFormat: 'Invalid settings file',
+        channelReasonPermission: 'Permission denied',
+        channelReasonApply: 'Could not apply the update settings',
+        channelReasonCleanup: 'Could not discard the previous update',
+        channelReasonConfiguration: 'Settings file error; updates are paused',
         harnessCheckError: 'Could not check for DeepSeek Harness updates. Open the updater for details.',
         harnessIdle: 'No DeepSeek Harness update is pending.',
         harnessChecking: 'Checking for DeepSeek Harness updates…',
@@ -234,6 +266,34 @@ window.__ModuleLoader__.load({
         channelStable: '正式版',
         channelDevelop: '开发版',
         channelNightly: '每日构建',
+        channelRowTitle: '更新渠道',
+        channelRowDesc: '稳定版适合日常使用。开发版可提前体验新功能，但可能不稳定。',
+        channelStableCheck: '稳定版兼容性',
+        channelStableChecking: '正在检查插件与稳定版的兼容性…',
+        channelStableOk: '所有已启用的插件均支持稳定版 {version}。',
+        channelStableBlocked: '{count} 个已启用插件不支持稳定版 {version}。',
+        channelStableFailed: '无法检查稳定版兼容性：{message}',
+        channelStableUnknown: '尚未检查稳定版兼容性。',
+        channelCheckAgain: '重新检查',
+        channelCheckingTarget: '正在检查插件与{channel}的兼容性…',
+        channelWarnTitle: '仍要切换到{channel}吗？',
+        channelWarnBody: '{count} 个已启用插件不支持{channel} {version}。DeepSeek Harness 运行该构建时它们将被禁用：',
+        channelWarnUnverifiedTitle: '无法验证插件兼容性',
+        channelWarnUnverifiedBody: '无法对照{channel}检查已启用的插件：{message}',
+        channelWarnSwitchAnyway: '仍然切换',
+        channelWarnCancel: '取消',
+        channelApplying: '正在切换…',
+        channelApplied: '更新渠道已切换为{channel}。',
+        channelSwitchFailed: '无法更改更新渠道：{message}',
+        channelUnavailable: '不可用',
+        channelError: '无法应用更新设置。打开桌面更新指示器查看详情。',
+        channelReasonSave: '无法保存',
+        channelReasonUncertain: '设置保存结果未知',
+        channelReasonFormat: '设置文件无效',
+        channelReasonPermission: '权限被拒绝',
+        channelReasonApply: '无法应用更新设置',
+        channelReasonCleanup: '无法丢弃之前的更新',
+        channelReasonConfiguration: '设置文件错误；更新已暂停',
         harnessCheckError: '无法检查 DeepSeek Harness 更新。打开更新器查看详情。',
         harnessIdle: '当前没有待处理的 DeepSeek Harness 更新。',
         harnessChecking: '正在检查 DeepSeek Harness 更新…',
@@ -373,12 +433,19 @@ window.__ModuleLoader__.load({
     }
 
     /** The newest version an update offers: bundle, compatible, stable and not deprecated. */
-    function updateCandidate(list, includePrereleases) {
+    function updateCandidates(list, includePrereleases) {
       if (list === undefined || list === null || list.status !== 'listed' || !Array.isArray(list.versions)) return undefined
-      return list.versions.find(version =>
+      const candidates = list.versions.filter(version =>
         installable(version)
         && version.deprecated === undefined
         && (includePrereleases === true || !version.prerelease))
+      return candidates.length === 0 ? undefined : candidates
+    }
+
+    /** The newest version an update offers: bundle, compatible, stable and not deprecated. */
+    function updateCandidate(list, includePrereleases) {
+      const candidates = updateCandidates(list, includePrereleases)
+      return candidates === undefined ? undefined : candidates[0]
     }
 
     function failedChange(change) {
@@ -495,6 +562,36 @@ window.__ModuleLoader__.load({
       if (channels === undefined || channels === null) return undefined
       if (typeof channels.get !== 'function' || typeof channels.subscribe !== 'function') return undefined
       return channels
+    }
+
+    /** Read the Host compatibility report for one channel. */
+    async function fetchCompatibilityReport(channel, refresh) {
+      const path = COMPAT_ENDPOINT + '?channel=' + encodeURIComponent(channel) + (refresh ? '&refresh=1' : '')
+      const response = await fetch(path, { headers: { accept: 'application/json' } })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      return response.json()
+    }
+
+    /** Ask the Host whether one registry candidate accepts the current Stable build. */
+    async function checkCandidateAgainstStable(name, version, registry) {
+      const query = 'name=' + encodeURIComponent(name) + '&version=' + encodeURIComponent(version)
+        + (typeof registry === 'string' && registry !== '' ? '&registry=' + encodeURIComponent(registry) : '')
+      const response = await fetch(COMPAT_CANDIDATE_ENDPOINT + '?' + query, { headers: { accept: 'application/json' } })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      return response.json()
+    }
+
+    /** Only a positive incompatibility hides a candidate; an unverified check leaves it offered. */
+    async function candidateAcceptsStable(name, version, registry, settings) {
+      const check = typeof settings.candidateCheck === 'function' ? settings.candidateCheck : checkCandidateAgainstStable
+      const timeoutMs = typeof settings.candidateCheckTimeoutMs === 'number' && settings.candidateCheckTimeoutMs > 0
+        ? settings.candidateCheckTimeoutMs : CANDIDATE_COMPAT_TIMEOUT_MS
+      try {
+        const result = await raceTimeout(Promise.resolve().then(() => check(name, version, registry)), timeoutMs)
+        return !(result !== null && typeof result === 'object' && result.status === 'ok' && result.compatible === false)
+      } catch {
+        return true
+      }
     }
 
     function harnessSignature(harness) {
@@ -688,7 +785,15 @@ window.__ModuleLoader__.load({
               failedNames.push(bundle.name)
               continue
             }
-            const candidate = updateCandidate(listed.value, includePrereleases)
+            const candidates = updateCandidates(listed.value, includePrereleases)
+            if (candidates === undefined) continue
+            let candidate
+            for (const option of candidates.slice(0, 3)) {
+              if (await candidateAcceptsStable(bundle.name, option.version, listed.value.registry, settings)) {
+                candidate = option
+                break
+              }
+            }
             if (candidate === undefined || candidate.version === bundle.version) continue
             updates.push({
               name: bundle.name,
@@ -2075,6 +2180,336 @@ window.__ModuleLoader__.load({
           )
         }
 
+        /** Channel selector and Stable compatibility styles. */
+        const CHANNEL_CSS = [
+          '.uw-channel{display:flex;flex-direction:column;gap:10px;padding:14px 0;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+          '.uw-channel-main{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}',
+          '.uw-channel-text{flex:1;min-width:0}',
+          '.uw-channel-title{font-size:14px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-primary)}',
+          '.uw-channel-desc{margin-top:3px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+          '.uw-channel-control{flex:none;display:flex;align-items:center;gap:8px}',
+          '.uw-channel-select{appearance:auto;flex:none;height:36px;min-width:140px;padding:0 10px;border-radius:var(--dsw-radius-md,10px);',
+          'border:1px solid transparent;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;cursor:pointer}',
+          '.uw-channel-select:disabled{opacity:.55;cursor:default}',
+          '.uw-channel-select:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:1px}',
+          '.uw-channel-msg{margin-top:6px;font-size:12px;line-height:17px;overflow-wrap:anywhere}',
+          '.uw-channel-msg[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#15803d)}',
+          '.uw-channel-msg[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#dc2626)}',
+          '.uw-channel-msg[data-tone="info"]{color:var(--dsw-alias-label-secondary)}',
+          '.uw-channel-compat{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-top:8px;padding:8px 10px;',
+          'border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1,rgba(127,127,127,.06));font-size:12px;line-height:17px;overflow-wrap:anywhere}',
+          '.uw-channel-compat[data-tone="ok"]{color:var(--dsw-alias-state-success-primary,#15803d)}',
+          '.uw-channel-compat[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+          '.uw-channel-compat[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#dc2626)}',
+          '.uw-channel-compat[data-tone="muted"]{color:var(--dsw-alias-label-secondary)}',
+          '.uw-channel-compat-text{min-width:0;flex:1}',
+          '.uw-channel-compat-title{font-weight:600}',
+          '.uw-channel-compat-detail{margin-top:2px;color:var(--dsw-alias-label-secondary)}',
+          '.uw-channel-retry{flex:none;border:0;background:none;padding:0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;',
+          'text-decoration:underline;cursor:pointer;white-space:nowrap}',
+          '.uw-channel-retry:hover:not(:disabled){color:var(--dsw-alias-label-primary)}',
+          '.uw-channel-retry:disabled{opacity:.5;cursor:default}',
+          '.uw-channel-retry:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:2px}',
+          '.uw-channel-warning{margin-top:2px;padding:12px;border-radius:var(--dsw-radius-md,10px);border:1px solid var(--dsw-alias-state-warn-primary,#b45309);',
+          'background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 8%,transparent)}',
+          '.uw-channel-warning-title{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary)}',
+          '.uw-channel-warning-body{margin-top:4px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+          '.uw-channel-blockers{margin:8px 0 0;padding-left:18px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+          '.uw-channel-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}',
+          '.uw-channel-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:var(--dsw-radius-sm,6px);padding:5px 10px;min-height:28px;',
+          'font:inherit;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);background:transparent;cursor:pointer;white-space:nowrap}',
+          '.uw-channel-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
+          '.uw-channel-btn:disabled{opacity:.5;cursor:default}',
+          '.uw-channel-btn--danger{border-color:transparent;background:var(--dsw-alias-state-error-primary,#dc2626);color:#fff;font-weight:600}',
+          '.uw-channel-btn--danger:hover:not(:disabled){filter:brightness(1.06)}',
+          '.uw-channel-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#2F6BFF);outline-offset:2px}',
+          '@media (max-width:560px){.uw-channel-main{flex-direction:column;gap:10px}.uw-channel-control{align-self:stretch}.uw-channel-select{width:100%}}',
+        ].join('')
+
+        /** Resolve one channel id to the selector label. */
+        function channelDisplayName(translate, channel) {
+          if (channel === 'stable') return translate('channelStable')
+          if (channel === 'develop') return translate('channelDevelop')
+          if (channel === 'nightly') return translate('channelNightly')
+          return String(channel)
+        }
+
+        /** Turn a channel save failure reason into a readable line. */
+        function channelFailureMessage(translate, reason) {
+          const keys = {
+            save: 'channelReasonSave', uncertain: 'channelReasonUncertain', format: 'channelReasonFormat',
+            permission: 'channelReasonPermission', apply: 'channelReasonApply', cleanup: 'channelReasonCleanup',
+            configuration: 'channelReasonConfiguration',
+          }
+          return translate(keys[reason] === undefined ? keys.apply : keys[reason])
+        }
+
+        /** One warning-list line naming a plugin and the requirement it misses. */
+        function blockerSummary(blocker) {
+          const name = blocker !== null && blocker !== undefined && typeof blocker.name === 'string' ? blocker.name : 'plugin'
+          const version = blocker !== null && blocker !== undefined && typeof blocker.version === 'string' && blocker.version !== '' ? ' ' + blocker.version : ''
+          const requirements = blocker !== null && blocker !== undefined && blocker.requirements !== null && typeof blocker.requirements === 'object'
+            ? Object.entries(blocker.requirements).map(([key, range]) => key + ' ' + range).join('; ')
+            : ''
+          const error = blocker !== null && blocker !== undefined && typeof blocker.error === 'string' ? blocker.error : ''
+          const detail = requirements !== '' ? requirements : error
+          return name + version + (detail === '' ? '' : ' — ' + detail)
+        }
+
+        /**
+         * Desktop update channel selector with a Stable-channel plugin
+         * compatibility preflight. It shadows the built-in row by reusing its
+         * list-slot id at a lower shadowing priority while this plugin is on.
+         */
+        function UpdateChannelRow(props) {
+          const translate = props !== undefined && props !== null && typeof props.t === 'function' ? props.t : t
+          const state = useControllerState(controller)
+          const harness = state.harness
+          const channelState = harness !== undefined && harness !== null ? harness.channel : undefined
+          const currentChannel = channelState !== undefined && channelState !== null && typeof channelState.channel === 'string'
+            ? channelState.channel : undefined
+          const unlocked = channelState !== undefined && channelState !== null && channelState.unlocked === true
+          const bridgeChanging = channelState !== undefined && channelState !== null && channelState.changing === true
+          const channelError = channelState !== undefined && channelState !== null && typeof channelState.error === 'string'
+            ? channelState.error : undefined
+          const channels = desktopChannelsBridge()
+          const canSelect = channels !== undefined && typeof channels.set === 'function'
+          const [report, setReport] = useState(null)
+          const [stableBusy, setStableBusy] = useState(false)
+          const [stableFailed, setStableFailed] = useState(false)
+          const [pendingTarget, setPendingTarget] = useState(null)
+          const [confirmation, setConfirmation] = useState(null)
+          const [applying, setApplying] = useState(false)
+          const [message, setMessage] = useState(null)
+          const stableSequence = useRef(0)
+
+          async function loadStable(refresh) {
+            const mark = ++stableSequence.current
+            setStableBusy(true)
+            setStableFailed(false)
+            try {
+              const value = await fetchCompatibilityReport('stable', refresh)
+              if (mark !== stableSequence.current) return
+              if (value !== null && typeof value === 'object') {
+                setReport(value)
+                if (value.status !== 'ok') setStableFailed(true)
+              } else {
+                setReport(null)
+                setStableFailed(true)
+              }
+            } catch (_error) {
+              if (mark !== stableSequence.current) return
+              setReport(null)
+              setStableFailed(true)
+            } finally {
+              if (mark === stableSequence.current) setStableBusy(false)
+            }
+          }
+
+          useEffect(() => {
+            void loadStable(false)
+            return () => { stableSequence.current += 1 }
+          }, [])
+
+          async function applyChannel(target) {
+            const bridge = desktopChannelsBridge()
+            if (bridge === undefined || typeof bridge.set !== 'function') {
+              setConfirmation(null)
+              setMessage({ tone: 'error', text: translate('channelSwitchFailed', { message: translate('channelUnavailable') }) })
+              return
+            }
+            setApplying(true)
+            setConfirmation(null)
+            try {
+              const result = await bridge.set(target)
+              const label = channelDisplayName(translate, target)
+              if (result !== null && typeof result === 'object' && result.kind === 'failed') {
+                setMessage({ tone: 'error', text: translate('channelSwitchFailed', { message: channelFailureMessage(translate, result.reason) }) })
+              } else if (result !== null && typeof result === 'object' && result.kind === 'unchanged') {
+                setMessage(null)
+              } else {
+                setMessage({ tone: 'ok', text: translate('channelApplied', { channel: label }) })
+              }
+            } catch (error) {
+              setMessage({ tone: 'error', text: translate('channelSwitchFailed', { message: errorMessage(error, 'unavailable') }) })
+            } finally {
+              setApplying(false)
+            }
+          }
+
+          async function requestChannel(target) {
+            if (typeof target !== 'string' || target === '') return
+            if (pendingTarget !== null || applying || bridgeChanging) return
+            if (target === currentChannel) return
+            setMessage(null)
+            setPendingTarget(target)
+            let outcome
+            try {
+              outcome = await fetchCompatibilityReport(target, true)
+            } catch (error) {
+              outcome = { status: 'error', reason: errorMessage(error, 'unavailable'), blockers: [] }
+            }
+            setPendingTarget(null)
+            if (outcome !== null && typeof outcome === 'object' && outcome.status === 'ok') {
+              const blockers = Array.isArray(outcome.blockers) ? outcome.blockers : []
+              if (blockers.length === 0) {
+                await applyChannel(target)
+                return
+              }
+              setConfirmation({
+                target,
+                targetVersion: typeof outcome.targetVersion === 'string' ? outcome.targetVersion : '',
+                blockers,
+                verified: true,
+              })
+              return
+            }
+            setConfirmation({
+              target,
+              targetVersion: outcome !== null && typeof outcome === 'object' && typeof outcome.targetVersion === 'string' ? outcome.targetVersion : '',
+              blockers: [],
+              verified: false,
+              reason: outcome !== null && typeof outcome === 'object' && typeof outcome.reason === 'string' ? outcome.reason : 'unavailable',
+            })
+          }
+
+          if (!canSelect) return null
+          const busy = pendingTarget !== null || applying || bridgeChanging || currentChannel === undefined
+          let stableTone = 'muted'
+          let stableState = 'unknown'
+          let stableText = translate('channelStableUnknown')
+          let stableDetail = ''
+          if (stableBusy && report === null) {
+            stableState = 'checking'
+            stableText = translate('channelStableChecking')
+          } else if (stableFailed || report === null) {
+            if (stableFailed) {
+              stableTone = 'error'
+              stableState = 'error'
+              const reason = report !== null && typeof report === 'object' && typeof report.reason === 'string' ? report.reason : 'unavailable'
+              stableText = translate('channelStableFailed', { message: reason })
+            }
+          } else if (report.status === 'ok') {
+            const blockers = Array.isArray(report.blockers) ? report.blockers : []
+            const version = typeof report.targetVersion === 'string' ? report.targetVersion : ''
+            if (blockers.length === 0) {
+              stableTone = 'ok'
+              stableState = 'ok'
+              stableText = translate('channelStableOk', { version })
+            } else {
+              stableTone = 'warn'
+              stableState = 'blocked'
+              stableText = translate('channelStableBlocked', { count: String(blockers.length), version })
+              stableDetail = blockers.map(blockerSummary).join(', ')
+            }
+          } else {
+            stableTone = 'error'
+            stableState = 'error'
+            const reason = typeof report.reason === 'string' ? report.reason : 'unavailable'
+            stableText = translate('channelStableFailed', { message: reason })
+          }
+          const optionIds = ['stable', 'develop', ...(unlocked ? ['nightly'] : [])]
+          const selectedValue = currentChannel !== undefined && optionIds.includes(currentChannel) ? currentChannel : ''
+          const pendingText = pendingTarget !== null
+            ? translate('channelCheckingTarget', { channel: channelDisplayName(translate, pendingTarget) }) : ''
+          const warning = confirmation === null ? null : h('div', {
+            className: 'uw-channel-warning',
+            role: 'alertdialog',
+            'aria-label': confirmation.verified
+              ? translate('channelWarnTitle', { channel: channelDisplayName(translate, confirmation.target) })
+              : translate('channelWarnUnverifiedTitle'),
+            'data-update-watch-channel-warning': confirmation.verified ? 'incompatible' : 'unverified',
+          },
+            h('div', { className: 'uw-channel-warning-title' }, confirmation.verified
+              ? translate('channelWarnTitle', { channel: channelDisplayName(translate, confirmation.target) })
+              : translate('channelWarnUnverifiedTitle')),
+            h('div', { className: 'uw-channel-warning-body' }, confirmation.verified
+              ? translate('channelWarnBody', {
+                count: String(confirmation.blockers.length),
+                channel: channelDisplayName(translate, confirmation.target),
+                version: confirmation.targetVersion,
+              })
+              : translate('channelWarnUnverifiedBody', {
+                channel: channelDisplayName(translate, confirmation.target),
+                message: confirmation.reason,
+              })),
+            confirmation.blockers.length === 0 ? null : h('ul', { className: 'uw-channel-blockers' },
+              confirmation.blockers.map((blocker, index) => h('li', { key: (blocker.name ?? 'plugin') + ':' + String(index) }, blockerSummary(blocker)))),
+            h('div', { className: 'uw-channel-actions' },
+              h('button', {
+                type: 'button', className: 'uw-channel-btn', disabled: applying,
+                'data-update-watch-channel-cancel': '',
+                onClick: () => { if (!applying) setConfirmation(null) },
+              }, translate('channelWarnCancel')),
+              h('button', {
+                type: 'button', className: 'uw-channel-btn uw-channel-btn--danger', disabled: applying,
+                'data-update-watch-channel-confirm': '',
+                onClick: () => { void applyChannel(confirmation.target) },
+              }, applying ? translate('channelApplying') : translate('channelWarnSwitchAnyway')),
+            ),
+          )
+          return h('div', {
+            className: 'uw-channel', role: 'group', 'aria-label': translate('channelRowTitle'),
+            'data-update-watch-channel-row': '',
+          },
+            h('style', { 'data-plugin-css': 'dsh-update-watch/channel.css' }, CHANNEL_CSS),
+            h('div', { className: 'uw-channel-main' },
+              h('div', { className: 'uw-channel-text' },
+                h('div', { className: 'uw-channel-title' }, translate('channelRowTitle')),
+                h('div', { className: 'uw-channel-desc' }, translate('channelRowDesc')),
+                channelError !== undefined && channelError !== 'cleanup'
+                  ? h('div', { className: 'uw-channel-msg', 'data-tone': 'error', role: 'alert' }, translate('channelError'))
+                  : null,
+                pendingText === '' ? null : h('div', {
+                  className: 'uw-channel-msg', 'data-tone': 'info', role: 'status',
+                  'data-update-watch-channel-checking': '',
+                }, pendingText),
+                message === null ? null : h('div', {
+                  className: 'uw-channel-msg', 'data-tone': message.tone, role: 'status', 'aria-live': 'polite',
+                  'data-update-watch-channel-message': message.tone,
+                }, message.text),
+                h('div', {
+                  className: 'uw-channel-compat',
+                  'data-update-watch-stable-compat': '',
+                  'data-state': stableState,
+                  'data-tone': stableTone,
+                  role: 'status', 'aria-live': 'polite',
+                },
+                  h('div', { className: 'uw-channel-compat-text' },
+                    h('div', null,
+                      h('span', { className: 'uw-channel-compat-title' }, translate('channelStableCheck') + ': '),
+                      h('span', null, stableText),
+                    ),
+                    stableDetail === '' ? null : h('div', { className: 'uw-channel-compat-detail' }, stableDetail),
+                  ),
+                  h('button', {
+                    type: 'button', className: 'uw-channel-retry', disabled: stableBusy,
+                    'data-update-watch-stable-recheck': '',
+                    onClick: () => { void loadStable(true) },
+                  }, translate('channelCheckAgain')),
+                ),
+              ),
+              h('div', { className: 'uw-channel-control' },
+                h('select', {
+                  className: 'uw-channel-select', 'aria-label': translate('channelRowTitle'),
+                  'data-update-watch-channel-select': '',
+                  value: selectedValue, disabled: busy,
+                  onChange: event => {
+                    const value = event !== null && event !== undefined && event.target !== undefined ? event.target.value : undefined
+                    if (typeof value === 'string') void requestChannel(value)
+                  },
+                },
+                  currentChannel === undefined || !optionIds.includes(currentChannel)
+                    ? h('option', { value: '', disabled: true }, currentChannel === undefined ? translate('channelUnavailable') : channelDisplayName(translate, currentChannel))
+                    : null,
+                  optionIds.map(id => h('option', { key: id, value: id }, channelDisplayName(translate, id))),
+                ),
+              ),
+            ),
+            warning,
+          )
+        }
+
         function UpdateWatchSettings(props) {
           const translate = props !== undefined && props !== null && typeof props.t === 'function' ? props.t : t
           const state = useControllerState(controller)
@@ -2262,6 +2697,19 @@ window.__ModuleLoader__.load({
           label: () => t('settingsGroupTitle'),
           locale: NS,
         }, UpdateWatchSettings))
+        const channelBridge = desktopChannelsBridge()
+        if (channelBridge !== undefined && typeof channelBridge.set === 'function') {
+          // Shadow the built-in Desktop channel row (same list-slot id, lower
+          // priority) so switching channels runs the Stable-compatibility preflight.
+          ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
+            name: 'settings.general.group.updates.item',
+            id: 'desktop-update-channel',
+            priority: -1,
+            order: 100,
+            label: () => t('channelRowTitle'),
+            locale: NS,
+          }, UpdateChannelRow))
+        }
         // The same notification settings on My Plugins -> Update watch -> Settings.
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
           { name: 'plugins.bundle.config', key: PACKAGE_NAME },
@@ -2272,17 +2720,19 @@ window.__ModuleLoader__.load({
           { name: 'plugins.bundle.settings', id: 'update-watch-version', order: 60, label: () => t('versionTitle') },
           (props) => props?.subject?.pkg?.name === PACKAGE_NAME ? h(VersionRail, { t }) : null,
         ))
-        testInstance = { controller, UpdateWatchNotice, UpdateWatchSettings }
+        testInstance = { controller, UpdateWatchNotice, UpdateWatchSettings, UpdateChannelRow }
       },
       /** Exposed for the package's own tests; the Loader ignores it. */
       __test: {
         DICTIONARIES, DEFAULT_SETTINGS, INTERVAL_OPTIONS, SETTINGS_KEY, DISMISSED_KEY,
         storageArea, readJSON, writeJSON, normalizeSettings, readSettings, readDismissed,
-        trimDismissed, sameSettings, sameDismissed, installable, updateCandidate, failedChange,
+        trimDismissed, sameSettings, sameDismissed, installable, updateCandidate, updateCandidates, failedChange,
         pendingUpdateBuilds, changeReason, outcomeOfUpdate, visibleUpdates, stepText,
         newRequestId, findUpdates, checkWithTimeout, raceTimeout, createWatchController, errorMessage, truncate,
         desktopCarrier, desktopUpdatesBridge, desktopChannelsBridge, harnessSignature, harnessReported,
         harnessShown, harnessAttention, harnessCountsAsUpdate, harnessMessage, harnessChannel,
+        fetchCompatibilityReport, checkCandidateAgainstStable, candidateAcceptsStable,
+        COMPAT_ENDPOINT, COMPAT_CANDIDATE_ENDPOINT,
         getInstance: () => testInstance,
       },
     }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { apply } from '../index.js'
+import { apply, COMPAT_CANDIDATE_ENDPOINT, COMPAT_ENDPOINT, VERSION_ENDPOINT } from '../index.js'
 import { compareVersions, createVersionProbe, fetchLatestVersion, versionStatus } from '../lib/version-check.js'
 
 const PACKAGE = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -85,7 +85,7 @@ async function launch(t, { owner = true } = {}) {
     webServer: { register: ({ path, handler }) => { routes.set(path, handler); return () => routes.delete(path) } },
   }
   apply(ctx, {})
-  assert.deepEqual([...routes.keys()], [VERSION_PATH])
+  assert.deepEqual([...routes.keys()], [VERSION_PATH, COMPAT_ENDPOINT, COMPAT_CANDIDATE_ENDPOINT])
   const server = createServer((request, response) => {
     const handler = routes.get(new URL(request.url, 'http://localhost').pathname)
     if (handler) return handler(request, response)

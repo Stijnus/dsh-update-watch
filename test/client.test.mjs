@@ -1383,3 +1383,75 @@ test('debug setting reveals idle and checking Harness rows and persists', async 
   instance.controller.updateSettings({ showHarnessIdle: false })
   assert.equal(instance.UpdateWatchNotice({ t: translate }), null)
 })
+
+test('update candidates skip versions that reject the Stable build', async () => {
+  const { test: helpers } = createSandbox()
+  const manager = createManager({
+    listBundles: { ok: true, value: [bundleEntry('foo', '1.0.0')] },
+    versions: { foo: listed([versionEntry('2.0.0'), versionEntry('1.5.0'), versionEntry('1.1.0')]) },
+  })
+  const seen = []
+  const result = await helpers.findUpdates(manager, {
+    candidateCheck: async (name, version) => {
+      seen.push(version)
+      return { status: 'ok', compatible: version !== '2.0.0' }
+    },
+  })
+  same(seen, ['2.0.0', '1.5.0'])
+  assert.equal(result.updates.length, 1)
+  assert.equal(result.updates[0].to, '1.5.0')
+  same(helpers.updateCandidates({ status: 'listed', versions: [versionEntry('2.0.0'), versionEntry('1.5.0')] }).map(entry => entry.version), ['2.0.0', '1.5.0'])
+  const blocked = await helpers.findUpdates(manager, { candidateCheck: async () => ({ status: 'ok', compatible: false }) })
+  assert.equal(blocked.updates.length, 0)
+  const unavailable = await helpers.findUpdates(manager, { candidateCheck: async () => ({ status: 'unavailable' }) })
+  assert.equal(unavailable.updates[0].to, '2.0.0')
+  assert.equal(await helpers.candidateAcceptsStable('foo', '1.0.0', null, { candidateCheck: async () => { throw new Error('offline') } }), true)
+})
+
+test('desktop channel bridge registers a shadowing update-channel row', t => {
+  const sandbox = createSandbox()
+  const channels = {
+    get: async () => ({ channel: 'develop', unlocked: false, changing: false }),
+    subscribe: () => () => {},
+    set: async () => ({ kind: 'applied', state: { channel: 'stable', unlocked: false, changing: false } }),
+  }
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'idle' }),
+      subscribe: () => () => {},
+      open: async () => {},
+      channels,
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const applyHarness = controllerHarness(sandbox, manager)
+  t.after(() => { for (const effect of applyHarness.effects.reverse()) if (typeof effect === 'function') effect() })
+  sandbox.module.apply(applyHarness.ctx)
+  const row = applyHarness.registrations.find(entry => entry.spec.name === 'settings.general.group.updates.item' && entry.spec.id === 'desktop-update-channel')
+  assert.ok(row)
+  assert.equal(row.spec.priority, -1)
+  assert.equal(row.spec.order, 100)
+  assert.equal(typeof row.component, 'function')
+  const instance = sandbox.test.getInstance()
+  assert.equal(typeof instance.UpdateChannelRow, 'function')
+  assert.equal(sandbox.test.desktopChannelsBridge(), channels)
+})
+
+test('without a channels setter the built-in channel row is not shadowed', t => {
+  const sandbox = createSandbox()
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'idle' }),
+      subscribe: () => () => {},
+      open: async () => {},
+      channels: { get: async () => ({ channel: 'develop', unlocked: false, changing: false }), subscribe: () => () => {} },
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const applyHarness = controllerHarness(sandbox, manager)
+  t.after(() => { for (const effect of applyHarness.effects.reverse()) if (typeof effect === 'function') effect() })
+  sandbox.module.apply(applyHarness.ctx)
+  assert.equal(applyHarness.registrations.filter(entry => entry.spec.id === 'desktop-update-channel').length, 0)
+})

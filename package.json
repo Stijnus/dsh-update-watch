@@ -1,11 +1,14 @@
 {
   "name": "dsh-update-watch",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Automatic background checks for newer versions of installed DeepSeek Harness plugins, with a floating notice that offers one-click updates, Update all, live progress and build-script approval; on Desktop it also mirrors the built-in DeepSeek Harness updater in the notice and Settings, and a small update icon remains after dismissal.",
   "author": "stijnus",
   "license": "MIT",
   "main": "index.js",
   "type": "module",
+  "dependencies": {
+    "semver": "^7.8.6"
+  },
   "scripts": {
     "test": "node --check index.js && node --check client.js && node --test",
     "test:e2e": "node verify/e2e-update.cjs",

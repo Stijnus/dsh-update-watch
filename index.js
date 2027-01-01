@@ -9,6 +9,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createVersionProbe } from './lib/version-check.js'
+import { CHANNELS, createCompatibilityProbe } from './lib/compatibility.js'
 
 export const name = 'update-watch'
 
@@ -19,6 +20,10 @@ export const inject = ['connection', 'connection:authentication', 'webServer']
 
 /** Same-origin version endpoint for the My Plugins version card. */
 export const VERSION_ENDPOINT = '/update-watch/version'
+/** Same-origin compatibility report for the running profile. */
+export const COMPAT_ENDPOINT = '/update-watch/compat'
+/** Same-origin stable-compatibility check for one registry candidate version. */
+export const COMPAT_CANDIDATE_ENDPOINT = '/update-watch/compat/candidate'
 const PACKAGE_NAME = 'dsh-update-watch'
 const REPOSITORY_URL = 'https://github.com/Stijnus/dsh-update-watch'
 const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
@@ -46,6 +51,17 @@ export function apply(ctx) {
     path: VERSION_ENDPOINT,
     handler: (request, response) => serveVersion(ctx, versionProbe, request, response),
   }))
+  const compatibility = createCompatibilityProbe()
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: COMPAT_ENDPOINT,
+    handler: (request, response) => serveCompat(ctx, compatibility, request, response),
+  }))
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: COMPAT_CANDIDATE_ENDPOINT,
+    handler: (request, response) => serveCandidateCompatibility(ctx, compatibility, request, response),
+  }))
 }
 
 async function serveVersion(ctx, probe, request, response) {
@@ -66,6 +82,46 @@ async function serveVersion(ctx, probe, request, response) {
       releaseUrl: `${REPOSITORY_URL}/releases/latest`,
       checkedAt: Date.now(),
     })
+  }
+}
+
+async function serveCompat(ctx, compatibility, request, response) {
+  const rejection = ownerRejection(ctx, request)
+  if (rejection) return respond(response, rejection.status, { reason: rejection.error })
+  if (request.method !== 'GET') return respond(response, 405, { reason: 'method-not-allowed' })
+  const url = new URL(request.url ?? COMPAT_ENDPOINT, 'http://localhost')
+  const channel = url.searchParams.get('channel') ?? 'stable'
+  if (!CHANNELS.includes(channel)) return respond(response, 400, { reason: 'invalid-channel' })
+  try {
+    return respond(response, 200, await compatibility.getReport({
+      channel,
+      refresh: url.searchParams.get('refresh') === '1',
+    }))
+  } catch {
+    return respond(response, 200, {
+      status: 'error',
+      channel,
+      targetVersion: null,
+      plugins: [],
+      blockers: [],
+      reason: 'compatibility-check-failed',
+      checkedAt: Date.now(),
+    })
+  }
+}
+
+async function serveCandidateCompatibility(ctx, compatibility, request, response) {
+  const rejection = ownerRejection(ctx, request)
+  if (rejection) return respond(response, rejection.status, { reason: rejection.error })
+  if (request.method !== 'GET') return respond(response, 405, { reason: 'method-not-allowed' })
+  const url = new URL(request.url ?? COMPAT_CANDIDATE_ENDPOINT, 'http://localhost')
+  const name = url.searchParams.get('name') ?? ''
+  const version = url.searchParams.get('version') ?? ''
+  const registry = url.searchParams.get('registry') ?? undefined
+  try {
+    return respond(response, 200, await compatibility.checkCandidate({ name, version, registry }))
+  } catch {
+    return respond(response, 200, { status: 'error', name, version })
   }
 }
 

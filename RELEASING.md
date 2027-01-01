@@ -101,5 +101,6 @@ release. Keep the release notes honest about what was and was not exercised.
 | 0.4.3 | Maintenance release: market-index publish-time record; no runtime change | lead session |
 | 0.4.4 | My Plugins Settings tab and right-rail Latest release version card | lead session |
 | 0.4.5 | Version card reads the installed version on every request so a bumped linked checkout is not shown as update-available | lead session |
+| 0.4.6 | Stable-channel compatibility check and pre-switch warning (semver dependency, compat routes, channel row shadowing) | lead session |
 
-**Next free version: 0.4.6.** Claim it here before tagging.
+**Next free version: 0.4.7.** Claim it here before tagging.

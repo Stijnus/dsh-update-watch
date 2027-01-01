@@ -11,7 +11,7 @@ const exists = async path => { await access(new URL(path, root), constants.F_OK)
 test('package.json describes one self-contained bundle', async () => {
   const pkg = await json('package.json')
   assert.equal(pkg.name, 'dsh-update-watch')
-  assert.equal(pkg.version, '0.4.5')
+  assert.equal(pkg.version, '0.4.6')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.main, 'index.js')
   assert.equal(pkg.license, 'MIT')

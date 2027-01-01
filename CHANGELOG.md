@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.4.6 — 2027-01-02
+
+### Added
+
+- **Stable-channel compatibility check and pre-switch warning:** enabled profile
+  plugins are evaluated against the Stable build published in the Desktop update
+  feed (five-minute cache, failure cache 30 seconds) using the same
+  `engines.dsh` / DSH peer rules as DSH itself. The **Update channel** row on
+  Desktop is shadowed by Update Watch (same `desktop-update-channel` list-slot
+  id, priority −1) and shows whether all enabled plugins support the current
+  Stable build. Selecting a channel runs a fresh compatibility check and shows
+  a confirmation listing blockers and their unmet requirements (or an unverified
+  warning when the feed/profile cannot be read) before any channel change;
+  **Switch anyway** proceeds and **Cancel** leaves the channel untouched.
+  Plugin-update candidates whose published manifest rejects the Stable build are
+  skipped, while unverified candidates remain offered. New owner-only Host routes
+  `GET /update-watch/compat` and `GET /update-watch/compat/candidate`; new
+  `lib/compatibility.js` with a `semver` dependency; new tests for evaluation,
+  routes, candidate filtering, slot shadowing and the channel UI.
+
 ## 0.4.5 — 2027-01-01
 
 ### Fixed
