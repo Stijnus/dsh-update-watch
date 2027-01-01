@@ -1,131 +1,186 @@
-# Update watch
+# dsh-update-watch
 
-DeepSeek Harness checks the **Plugins** page for newer versions only when it
-opens or when you press **Refresh**. When you publish a new release while the
-app is running, the page keeps its earlier answer and no Update button appears.
-**Update watch** runs that check in the background and raises a floating notice
-with the new versions, one-click **Update** buttons and live progress.
+[English](./README.md) · [中文](./README.zh-CN.md)
+
+[![npm](https://img.shields.io/npm/v/dsh-update-watch)](https://www.npmjs.com/package/dsh-update-watch)
+[![npm provenance](https://img.shields.io/badge/npm%20provenance-SLSA%20v1-brightgreen)](https://www.npmjs.com/package/dsh-update-watch)
+[![test](https://github.com/Stijnus/dsh-update-watch/actions/workflows/test.yml/badge.svg)](https://github.com/Stijnus/dsh-update-watch/actions/workflows/test.yml)
+[![license](https://img.shields.io/npm/l/dsh-update-watch)](LICENSE)
+[![topic](https://img.shields.io/badge/topic-dsh--plugin-blue)](https://github.com/topics/dsh-plugin)
+
+Background update checks for **DeepSeek Harness** plugins, with a floating notice
+that offers **Update** and **Update all**, live progress, build-script approval,
+persisted dismissals and a small update icon that remains when the notice is
+hidden. On Desktop it also mirrors the built-in **DeepSeek Harness updater**.
+
+**Current release: [latest on npm](https://www.npmjs.com/package/dsh-update-watch)** · [Install or update](#install) · [中文说明](#中文说明)
+
+## Demo
+
+![Floating Update watch notice with plugin updates and a Harness updater row](https://raw.githubusercontent.com/Stijnus/dsh-update-watch/main/docs/preview.svg)
+
+<sub>Illustration of the floating notice: plugin rows with Update buttons, and the Desktop-only DeepSeek Harness update row.</sub>
+
+[Install and compatibility](#install) · [Usage](#usage) · [Settings](#settings) · [How it works](#how-it-works) · [Changelog](CHANGELOG.md)
+
+## Quick start
+
+```sh
+dsh plugin --profile web add dsh-update-watch
+```
+
+Restart Harness, or open the Web UI and refresh the page. Update Watch checks during startup, then on its interval, when the window regains focus or comes back online, and shortly after installed plugins change. When a newer version is found, the floating notice shows in the bottom-right corner.
+
+<sub>More from this suite: [Moodboard](https://github.com/Stijnus/dsh-moodboard) · [Composer Predictions](https://github.com/Stijnus/dsh-composer-predictions) · [Workspace Studio](https://github.com/Stijnus/dsh-workspace-studio) · [Workspace Status](https://github.com/Stijnus/dsh-workspace-status) · [Prompt Rewrite](https://github.com/Stijnus/dsh-prompt-optimizer) · [Snippets](https://github.com/Stijnus/dsh-composer-snippets) · [Skills Studio](https://github.com/Stijnus/dsh-skills-studio)</sub>
+
+<sub>⭐ If this saves you a step, a star helps the next DSH user find it.</sub>
 
 ## Features
 
-- Background check shortly after startup, every 10 minutes by default (5, 10, 30
-  or 60 minutes in Settings), when the window regains focus or becomes visible
-  again, when the connection returns, and shortly after plugins change.
-- A floating notice at the bottom right lists each plugin with its installed and
-  newest installable version. **Update** installs that exact version and shows the
-  Host's steps: checking npm, removing the old copy, installing the new one and
-  restoring the old one when an install fails.
-- **Update all** updates every listed plugin that is ready, one after another,
-  and reports how many succeeded. Rows with an error or a build-script approval
-  prompt wait for their own action; a failure stops the batch and keeps that row
-  for a retry.
-- Build-script failures name the pending scripts and offer **Allow build scripts
-  and retry** instead of sending you to the Plugins page.
-- Failed updates report whether the old version is still installed, was restored,
-  or could not be restored, with the failure reason. A restart-required result
-  stays visible until dismissed.
-- **Dismiss** hides the current set of ready updates until a newer version of
-  that plugin appears; those dismissals survive a page reload. A row with an error
-  or build-script approval prompt is only hidden for the current window and
-  returns after a reload, so the prompt is never lost. On Desktop, **Dismiss** also
-  hides the current DeepSeek Harness updater state for this window until its
-  version or phase changes.
-- When the notice is hidden or dismissed while updates are still waiting, a small
-  floating **update icon** with a count badge stays in the bottom-right corner.
-  Clicking it reopens the notice; it follows the theme tokens and keyboard focus
-  rules.
-- On Desktop, the notice also shows a **DeepSeek Harness update** row that mirrors
-  the built-in Desktop updater: available version, download percentage, verifying,
-  installing, ready, failure and paused states, plus the active Stable,
-  Development or Nightly channel when reported. The same row appears in
-  **Settings → General → Version and updates**. Both places show it only once the
-  updater has something to report — available, downloading, verifying, installing,
-  ready, failure or paused; idle and checking stay hidden unless the debugging
-  toggle is on. **Open updater** opens the Desktop updater dialog. Update Watch does
-  not run its own Harness check and cannot download or install the Harness; the
-  Desktop shell keeps that confirmation and installation. Web has no Desktop
-  bridge, so no Harness row appears there.
-- Notification settings in **Settings → General → Version and updates**: **Show
-  the floating update notice** (default on), **Show a small update icon when the
-  notice is hidden** (default on), and a debugging **Show idle and checking Harness
-  states** toggle (default off) that keeps the Harness updater row visible while
-  it is idle or checking. Every setting is persisted.
-- A refresh button in the notice checks immediately. Rows in **Settings → General
-  → Version and updates** also have **Check now**, the automatic-check switch, the interval,
-  an option to include prereleases, and a way to show dismissed updates again.
-- One action per row, a single live region that announces checking, each update
-  step and the batch progress, focus that stays in the notice while an update runs,
-  Escape to dismiss, and arrow-key navigation between the interval choices.
-- English and Chinese UI, display metadata, icon and a feature illustration.
-
-## How it works
-
-The Client half reads the installed bundles through the Host `pluginManager`
-remote, asks `listVersions` for every bundle the Host marks `update: 'registry'`,
-and keeps the newest version that declares a bundle, accepts the running DSH
-version, is not deprecated and is not a prerelease (unless prereleases are
-enabled). Only when such a version exists does the notice render; while nothing
-is newer, nothing is shown.
-
-A single check is bounded to 45 seconds and aborts when the page unloads. Lookups
-run with bounded concurrency, each has an 18-second deadline, and they are
-isolated per plugin: a network failure or timeout keeps the previously known
-update for that plugin instead of dropping it or failing the whole check.
-
-Updates use the same Host operation as the Plugins page (`updateBundle`) with the
-registry the version was listed from and a request id, so the Host's progress
-events reach the row. Settings and persistent dismissals are stored in
-`localStorage` and are shared between open windows; a row hidden for the current
-window only (an error or approval prompt) is not stored.
-
-On Desktop, the Harness row mirrors the preload updater bridge
-`dshDesktop.updates` (protocol version 1): `status()` and `subscribe()` supply the
-updater presentation, the optional `channels` bridge supplies the active update
-channel, and **Open updater** calls `open()`. Update Watch never reads release
-feeds or selects a channel itself; a missing or different-protocol bridge leaves
-the row absent.
-
-Only profile bundles installed from a registry under their own name
-(`update: 'registry'`) are watched. Official bundles, and copies installed from a
-link, path, Git commit or tarball, are not offered by the built-in updater and are
-skipped here too. Checks run only while DeepSeek Harness is open; the notice
-appears in the running Web or Desktop page. Nothing is installed without pressing
-**Update** or **Update all**.
-
-See [docs/DETAIL.md](docs/DETAIL.md) for the localized detail illustration.
+- **Background plugin checks** — checks installed npm plugins shortly after startup, every 10 minutes by default (5, 10, 30 or 60), on window focus or visibility, when the connection returns, and debounced after plugin changes.
+- **Floating notice** — lists each plugin with its installed and newest installable version. **Update** installs that exact version and shows the Host's steps: checking npm, removing the old copy, installing the new one and restoring the old one when an install fails.
+- **Update all** — updates every ready plugin in order and reports how many succeeded. Rows with an error or a build-script approval prompt wait for their own action; a failure stops the batch and keeps that row for retry.
+- **Build-script approval** — failures name the pending scripts and offer **Allow build scripts and retry** directly in the notice.
+- **Clear outcomes** — refused, removal failure, old version kept, old version restored, restore failed (plugin left uninstalled), pending build scripts, restart required and transport loss each get their own message.
+- **Dismiss and update icon** — **Dismiss** hides ready updates until a newer version appears; those dismissals survive reloads. A row with an error or approval prompt is only hidden for the current window. When the notice is hidden or dismissed while updates are waiting, a small floating update icon with a count badge stays in the bottom-right corner; clicking it reopens the notice.
+- **Desktop Harness updater row** — on Desktop the notice also shows a **DeepSeek Harness update** row mirroring the built-in updater: available version, download percentage, verifying, installing, ready, failure and paused states, plus the active Stable, Development or Nightly channel when reported. The same row appears in **Settings → General → Version and updates**. **Open updater** opens the Desktop updater dialog; Update Watch never downloads or installs the Harness itself. Idle and checking states stay hidden unless the debugging toggle is on.
+- **Notification settings** — show or hide the floating notice, show or hide the small update icon, and reveal idle/checking Harness states for debugging. Every setting is persisted in `localStorage`.
+- **English and Chinese UI** — every message exists in both languages, with display metadata, an icon and a feature illustration.
 
 ## Install
 
-Install the local directory from the DeepSeek Harness interface: **Plugins → Add
-plugin → absolute local directory**, or through the agent tool with
-`plugin_manager` `action: "install_bundle"` and the directory as `target`.
+Requires DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`, Node `>=22.18.0`, Web or Desktop.
 
-After publication, install it like the rest of the suite:
+### From the Plugins page
 
-```bash
-dsh plugin add dsh-update-watch
+Open **Plugins → Add plugin**, enter `dsh-update-watch`, and install it. Enable **Update watch** if it is not on already.
+
+### From the CLI
+
+```sh
+dsh plugin --profile <name> add dsh-update-watch
 ```
 
-Then enable the **Update watch** bundle on **Plugins** if it is not on already.
-No configuration is needed; settings live in **Settings → General → Version and updates**.
+Replace `<name>` with your profile (`web` or another profile you use). The package has no runtime dependencies.
 
-## Requirements
+### Local checkout
 
-DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`, Node `>=22.18.0`, Web or Desktop.
+Use **Plugins → Add plugin → absolute local directory**, or `plugin_manager` `install_bundle` with the directory as `target`. Changes reload through the Client HMR watcher while the app is open.
+
+## Usage
+
+### Updating plugins
+
+Each row in the notice shows the plugin title (or package name), the installed version and the newest installable version. Press **Update** to install that version. While an update runs, the row shows the Host's current step (checking, removing, installing, restoring) and the notice disables dismissal until it settles.
+
+**Update all** appears when more than one ready update is waiting. It processes them one after another and stops at the first failure so the error keeps the row it occurred on.
+
+### Build scripts and failures
+
+When pnpm blocks build scripts, the failed row names the scripts and offers **Allow build scripts and retry**. A failed update keeps or restores the old version and reports which; if restoration itself failed, the row says the plugin may be uninstalled and links to **Open Plugins**. A restart-required result stays visible until dismissed.
+
+### Dismissing and reopening
+
+**Dismiss** stores the current ready versions as dismissed until a newer version of that plugin arrives. When the notice is hidden or dismissed while updates are waiting, the small update icon shows in the bottom-right corner; clicking it reveals the notice again. A row with an error or approval prompt is returned after a reload so its prompt is never lost.
+
+### Desktop Harness updates
+
+On Desktop, the built-in updater owns checking, channel selection and installation. Update Watch mirrors its state in the notice and in **Settings → General → Version and updates**: **Open updater** calls the Desktop updater's dialog, and the active channel (Stable, Development or Nightly) is shown when available. The row is hidden for idle and checking states unless the **Show idle and checking Harness states** debugging toggle is on. It has no row in Web, where the Desktop bridge does not exist.
+
+## Settings
+
+Open **Settings → General → Version and updates** and find the Update Watch rows:
+
+- **Show idle and checking Harness states** — debugging option that keeps the DeepSeek Harness updater row visible while it is idle or checking (default off).
+- **Check for plugin updates in the background** — switches automatic checks on or off (default on).
+- **How often to check** — 5, 10, 30 or 60 minutes (default 10). The interval reschedules immediately.
+- **Include prerelease versions** — offers the newest compatible prerelease when it is newer than the latest stable release (default off).
+- **Show the floating update notice** — when off, updates only appear through the small update icon (default on).
+- **Show a small update icon when the notice is hidden** — keeps the bottom-right indicator available when the notice is hidden or dismissed (default on).
+- **Check now** — asks npm immediately, even when automatic checks are off, and reports the result below the row.
+- **Dismissed updates** — appears when any updates are dismissed, with a button to show them again.
+
+Settings and persistent dismissals live in `localStorage` per browser origin; other open windows follow changes.
+
+## 中文说明
+
+**Update Watch（更新监视）** 会在后台检查已安装 npm 插件的更新，通过右下角浮动提示提供 **更新** 和 **全部更新**，显示 Host 的实时步骤、构建脚本授权、错误与恢复结果。忽略后的更新版本会记住，直到出现更新版本；提示隐藏或忽略时，角落会保留一个小更新图标，点击可重新打开提示。
+
+在 **设置 → 通用 → 版本与更新** 中可以调整自动检查、检查频率、是否包含预发布版本、是否显示浮动提示或小图标，以及调试用的空闲/检查中 Harness 状态开关，并手动 **立即检查**。
+
+桌面端还会在提示和设置中同步显示内置的 DeepSeek Harness 更新器状态与当前渠道（稳定版 / 开发版 / 每日构建），点击 **打开更新器** 打开桌面更新器对话框；提示本身不会下载或安装 Harness。完整的界面说明见 [README.zh-CN.md](./README.zh-CN.md)。
+
+## How it works
+
+The Client half reads installed bundles through the Host `pluginManager` remote, asks `listVersions` for every bundle the Host marks `update: 'registry'`, and keeps the newest version that declares a bundle, accepts the running DSH version, is not deprecated and is not a prerelease (unless prereleases are enabled). Only when such a version exists does the notice render.
+
+A single check is bounded to 45 seconds and aborts when the page unloads; each plugin lookup has its own 18-second deadline and is cancelled when it times out. Lookups run with bounded concurrency and are isolated per plugin: a network failure or timeout keeps the previously known update for that plugin instead of dropping it or failing the whole check. An in-flight check is cancelled when an update starts, and stale inventory reads cannot re-add a just-updated plugin.
+
+Updates use the same Host operation as the Plugins page (`updateBundle`) with the registry the version was listed from and a request id, so `plugin-manager/update-state` progress events reach the row. A dismissed update is stored per plugin name and version; **Dismiss** only persists ready updates. On Desktop, the Harness row subscribes to `dshDesktop.updates` (protocol 1): `status()` and `subscribe()` provide the updater presentation, the optional `channels` bridge supplies the active update channel, and **Open updater** calls `open()`. Update Watch never reads release feeds or selects a channel itself; a missing or different-protocol bridge leaves the row absent.
+
+## Compatibility and limits
+
+- Checked versions are limited to profile bundles installed from a registry under their own name (`update: 'registry'`). Official bundles and copies installed from a link, path, Git commit or tarball are not offered by the built-in updater and are skipped here too.
+- Checks run only while DeepSeek Harness is open; the notice appears only in the running Web or Desktop page. Nothing is installed without pressing **Update** or **Update all**.
+- The Desktop Harness updater row is Desktop-only and follows the preload's protocol-1 bridge. It mirrors the shell's state and opens its dialog; it cannot select artifacts, authorize installation or bypass the shell confirmation.
+- The shell's updater error **"Could not check for updates … this application has no packaged update source"** comes from the installed DeepSeek Harness Desktop build, not from Update Watch. The plugin only displays that state; it cannot supply an update source.
+- Settings, dismissals and the dismissed indicator state are browser-local (`localStorage` keys `dsh-update-watch:settings:v1` and `dsh-update-watch:dismissed:v1`).
+
+## Privacy
+
+Update Watch asks your configured npm registry for published version metadata through the Host plugin manager. It sends no plugin names, paths or session data anywhere else. The Desktop Harness row reads the local preload updater state and calls its `open()`; the plugin itself has no analytics or telemetry and writes only the two `localStorage` keys above.
 
 ## Development
 
-`client.js` is plain browser JavaScript loaded through the Harness module loader;
-`index.js` is a no-op Host half that makes the package a bundle. There is no build
-step and no runtime dependency.
+`client.js` is plain browser JavaScript loaded through the Harness module loader; `index.js` is a no-op Host half that makes the package a bundle. There is no build step and no runtime dependency.
 
-```bash
-npm test        # syntax checks and node --test
+```sh
+npm test          # syntax checks and node --test
+npm run pack:check
 ```
 
-The 41-test suite loads `client.js` in a sandbox, drives the shared controller
-with a fake plugin manager and a fake Desktop updater bridge, renders the notice,
-indicator and settings card, and covers version selection, failure classification,
-partial lookup failures, timeouts, persistence, notification settings,
-update/approval/update-all/attention-row flows, Harness updater mirroring in the
-notice and Settings, the dismiss indicator, copy and slot registration.
+The 41-test suite loads `client.js` in a sandbox, drives the shared controller with a fake plugin manager and a fake Desktop updater bridge, renders the notice, indicator and settings card, and covers version selection, failure classification, partial lookup failures, timeouts, persistence, notification settings, update/approval/update-all/attention-row flows, Harness updater mirroring in the notice and Settings, the dismiss indicator, copy and slot registration. Manifest tests check the bundle patch, exports, locales, detail preview and metadata.
+
+## Verify
+
+1. Run `npm test` and `npm pack --dry-run`.
+2. Install the package into the Desktop app or a Web profile and open **Plugins → Installed**; **Update watch** should be active.
+3. Open **Settings → General → Version and updates** and confirm the Update Watch rows, including **Check now**.
+4. When a newer registry plugin version is available, press **Update** and verify the row reports success, restart-required or the failure detail. If the Desktop updater reports a state, check the **DeepSeek Harness update** row and **Open updater**.
+
+## Uninstall
+
+```sh
+dsh plugin --profile <profile> remove dsh-update-watch
+```
+
+Remove the bundle in **Plugins** on Desktop. The notice, indicator and settings rows go with it; the two `localStorage` keys mentioned above remain until you clear site data.
+
+## Changelog
+
+See [CHANGELOG.md](https://github.com/Stijnus/dsh-update-watch/blob/main/CHANGELOG.md).
+
+## Contributing
+
+Issues and pull requests are welcome. For bug reports, include your Harness version, plugin version, whether the problem is in the notice, the indicator, the Settings rows or the Desktop Harness mirror, and steps to reproduce; omit conversation content.
+
+## More DSH plugins by Stijnus
+
+Install any of these the same way: `dsh plugin add <name>`.
+
+| Plugin | What it does |
+| --- | --- |
+| [`dsh-composer-predictions`](https://github.com/Stijnus/dsh-composer-predictions) | Tab autocomplete in the composer: next-message ghost text, inline draft continuation, candidate cycling. |
+| [`dsh-composer-snippets`](https://github.com/Stijnus/dsh-composer-snippets) | Reusable prompt, command and example snippets, inserted from the `/` menu or a trigger word. |
+| [`dsh-prompt-rewrite`](https://github.com/Stijnus/dsh-prompt-optimizer) | Rewrites the composer draft into a structured prompt, with a preview before it replaces anything. |
+| [`dsh-workspace-studio`](https://github.com/Stijnus/dsh-workspace-studio) | Collapsible sidebar sections, a background AI organizer, and conversation moves between workspaces. |
+| [`dsh-workspace-status`](https://github.com/Stijnus/dsh-workspace-status) | Status marks on workspace rows, a pinned-conversation section, and pinned-only notifications. |
+| [`dsh-skills-studio`](https://github.com/Stijnus/dsh-skills-studio) | A Skills page in Settings: inspect what the registry serves, install, edit and validate `SKILL.md` files. |
+| [`dsh-rev-eng`](https://github.com/Stijnus/dsh-rev-eng) | The REA and BAMA agent skill packs for reverse engineering apps and building native Mac apps. |
+| [`dsh-moodboard`](https://github.com/Stijnus/dsh-moodboard) | Visual reference boards and pinned style guides the agent reads before it generates or restyles UI. |
+| [`dsh-ds-kanban`](https://github.com/Stijnus/dsh-ds-kanban) | A live Kanban board over the sessions, goals and subagents Harness already tracks. |
+| [`dsh-local-router`](https://github.com/Stijnus/dsh-local-router) | Local-first provider routing: cloud by default, a local model only when a rule matches. |
+
+## License
+
+MIT

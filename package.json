@@ -7,7 +7,9 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "test": "node --check index.js && node --check client.js && node --test"
+    "test": "node --check index.js && node --check client.js && node --test",
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm test"
   },
   "keywords": [
     "dsh",
@@ -16,7 +18,10 @@
     "plugins",
     "updates",
     "notifications",
-    "update-notifier"
+    "update-notifier",
+    "plugin-updates",
+    "desktop",
+    "sidebar"
   ],
   "publishConfig": {
     "access": "public"
@@ -38,6 +43,7 @@
     "icon.svg",
     "LICENSE",
     "README.md",
+    "README.zh-CN.md",
     "CHANGELOG.md"
   ],
   "engines": {
@@ -67,5 +73,13 @@
       },
       "category": "ui"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Stijnus/dsh-update-watch.git"
+  },
+  "homepage": "https://github.com/Stijnus/dsh-update-watch#readme",
+  "bugs": {
+    "url": "https://github.com/Stijnus/dsh-update-watch/issues"
   }
 }
