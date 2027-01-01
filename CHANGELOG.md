@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1 — 2027-01-01
+
+### Added
+
+- The mirrored **DeepSeek Harness update** row now also appears in **Settings →
+  General → Version and updates** on Desktop, with its status, update channel and
+  **Open updater** button. It stays hidden in Web and without the Desktop bridge.
+
+### Fixed
+
+- A Harness check failure now reads "Could not check for DeepSeek Harness
+  updates…" instead of claiming an update failed; idle and checking states are
+  spelled out in Settings. One new test (37 total).
 ## 0.3.0 — 2027-01-01
 
 ### Added

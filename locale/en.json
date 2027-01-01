@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Update watch",
-    "description": "Checks installed npm plugins for newer versions in the background and shows a floating Update notice with one-click Update and Update all, live progress, build-script approval and settings rows under Settings → General → Version and updates. Only registry-installed profile bundles are checked; nothing installs without your click. On Desktop the notice also mirrors the built-in DeepSeek Harness updater status and opens its dialog; Update Watch never downloads or installs the Harness itself.",
+    "description": "Checks installed npm plugins for newer versions in the background and shows a floating Update notice with one-click Update and Update all, live progress, build-script approval and settings rows under Settings → General → Version and updates. Only registry-installed profile bundles are checked; nothing installs without your click. On Desktop the notice and the Settings → General → Version and updates row also mirror the built-in DeepSeek Harness updater status and offer Open updater; Update Watch never downloads or installs the Harness itself.",
     "detail": "docs/DETAIL.md"
   }
 }

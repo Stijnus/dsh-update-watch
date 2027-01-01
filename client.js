@@ -126,6 +126,9 @@ window.__ModuleLoader__.load({
         channelStable: 'Stable',
         channelDevelop: 'Development',
         channelNightly: 'Nightly',
+        harnessIdle: 'No DeepSeek Harness update is pending.',
+        harnessChecking: 'Checking for DeepSeek Harness updates…',
+        harnessCheckError: 'Could not check for DeepSeek Harness updates. Open the updater for details.',
       },
       zh: {
         title: '有可用的插件更新',
@@ -197,6 +200,9 @@ window.__ModuleLoader__.load({
         channelStable: '正式版',
         channelDevelop: '开发版',
         channelNightly: '每日构建',
+        harnessIdle: '当前没有待处理的 DeepSeek Harness 更新。',
+        harnessChecking: '正在检查 DeepSeek Harness 更新…',
+        harnessCheckError: '无法检查 DeepSeek Harness 更新。打开更新器查看详情。',
       },
     }
 
@@ -478,12 +484,18 @@ window.__ModuleLoader__.load({
         const rawPercent = typeof presentation.percent === 'number' && Number.isFinite(presentation.percent)
           ? Math.max(0, Math.min(100, Math.round(presentation.percent))) : 0
         switch (presentation.phase) {
+          case 'idle': return translate('harnessIdle')
+          case 'checking': return translate('harnessChecking')
           case 'available': return translate('harnessAvailable', { version })
           case 'downloading': return translate('harnessDownloading', { version, percent: String(rawPercent) })
           case 'verifying': return translate('harnessVerifying', { version })
           case 'installing': return translate('harnessInstalling', { version })
           case 'ready': return translate('harnessReady', { version })
-          case 'error': return translate('harnessError')
+          case 'error': {
+            const failure = typeof presentation.failure === 'string' ? presentation.failure : ''
+            return failure === 'check' || failure === 'check-network'
+              ? translate('harnessCheckError') : translate('harnessError')
+          }
           default: return ''
         }
       }
@@ -1750,6 +1762,31 @@ window.__ModuleLoader__.load({
             checkStatus = translate('settingsNone')
           }
           const rows = []
+          if (state.harness !== undefined && state.harness !== null) {
+            const harnessState = state.harness
+            const harnessMessageText = harnessMessage(harnessState, translate)
+            const harnessChannelText = harnessChannel(harnessState, translate)
+            const opening = harnessState.opening === true
+            rows.push(h('div', {
+              key: 'harness', className: 'uw-settings-row',
+              'data-update-watch-harness-settings': '',
+            },
+              h('div', { className: 'uw-settings-text' },
+                h('div', { className: 'uw-settings-title' }, translate('harnessTitle')),
+                harnessMessageText === '' ? null
+                  : h('div', { className: 'uw-settings-desc' }, harnessMessageText),
+                harnessChannelText === '' ? null
+                  : h('div', { className: 'uw-settings-desc' }, harnessChannelText),
+              ),
+              h('div', { className: 'uw-settings-action' },
+                h('button', {
+                  type: 'button', className: 'uw-primary', disabled: opening,
+                  'aria-busy': opening ? 'true' : undefined,
+                  onClick: () => { controller.openHarnessUpdater() },
+                }, opening ? translate('harnessOpening') : translate('harnessOpenUpdater')),
+              ),
+            ))
+          }
           rows.push(h('div', { key: 'auto', className: 'uw-settings-row' },
             h('div', { className: 'uw-settings-text' },
               h('div', { className: 'uw-settings-title' }, translate('settingsAuto')),

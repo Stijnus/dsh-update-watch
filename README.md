@@ -33,10 +33,12 @@ with the new versions, one-click **Update** buttons and live progress.
 - On Desktop, the notice also shows a **DeepSeek Harness update** row that mirrors
   the built-in Desktop updater: available version, download percentage, verifying,
   installing, ready, failure and paused states, plus the active Stable,
-  Development or Nightly channel when reported. **Open updater** opens the Desktop
-  updater dialog. Update Watch does not run its own Harness check and cannot
-  download or install the Harness; the Desktop shell keeps that confirmation and
-  installation. Web has no Desktop bridge, so no Harness row appears there.
+  Development or Nightly channel when reported. The same row appears in
+  **Settings → General → Version and updates**, where idle and checking states are
+  also spelled out. **Open updater** opens the Desktop updater dialog. Update Watch
+  does not run its own Harness check and cannot download or install the Harness;
+  the Desktop shell keeps that confirmation and installation. Web has no Desktop
+  bridge, so no Harness row appears there.
 - A refresh button in the notice checks immediately. Rows in **Settings → General
   → Version and updates** also have **Check now**, the automatic-check switch, the interval,
   an option to include prereleases, and a way to show dismissed updates again.
@@ -110,8 +112,9 @@ step and no runtime dependency.
 npm test        # syntax checks and node --test
 ```
 
-The 36-test suite loads `client.js` in a sandbox, drives the shared controller
+The 37-test suite loads `client.js` in a sandbox, drives the shared controller
 with a fake plugin manager and a fake Desktop updater bridge, renders the notice
 and settings card, and covers version selection, failure classification, partial
 lookup failures, timeouts, persistence, update/approval/update-all/attention-row
-flows, Harness updater mirroring, copy and slot registration.
+flows, Harness updater mirroring in the notice and Settings, copy and slot
+registration.

@@ -1043,7 +1043,12 @@ test('Harness updater copy and visibility follow its presentation phases', () =>
   assert.equal(helpers.harnessMessage(make({ phase: 'verifying', version: '1.0.0' }), translate), 'Verifying DeepSeek Harness 1.0.0…')
   assert.equal(helpers.harnessMessage(make({ phase: 'installing', version: '1.0.0' }), translate), 'Installing DeepSeek Harness 1.0.0…')
   assert.equal(helpers.harnessMessage(make({ phase: 'ready', version: '1.0.0' }), translate), 'DeepSeek Harness 1.0.0 is ready to install.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'idle' }), translate), 'No DeepSeek Harness update is pending.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'checking' }), translate), 'Checking for DeepSeek Harness updates…')
   assert.equal(helpers.harnessMessage(make({ phase: 'error' }), translate), 'The DeepSeek Harness update failed. Open the updater for details.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'check-network' }), translate), 'Could not check for DeepSeek Harness updates. Open the updater for details.')
+  assert.equal(helpers.harnessMessage(make({ phase: 'error', failure: 'download' }), translate), 'The DeepSeek Harness update failed. Open the updater for details.')
   assert.equal(helpers.harnessMessage(make({ phase: 'idle', configurationError: 'format' }), translate), 'DeepSeek Harness updates are paused. Open the updater for details.')
   assert.equal(helpers.harnessMessage({ presentation: undefined, failed: true }, translate), 'DeepSeek Harness update status is unavailable.')
   assert.equal(helpers.harnessChannel({ channel: { channel: 'nightly' } }, translate), 'Update channel: Nightly')
@@ -1154,4 +1159,53 @@ test('notice renders the Desktop Harness row and opens the updater from it', asy
   pushed({ phase: 'available', version: '0.6.0' })
   const newer = instance.UpdateWatchNotice({ t: translate })
   assert.match(collectText(newer).join(' '), /DeepSeek Harness 0\.6\.0 is available\./)
+})
+
+test('Settings shows the mirrored Harness row on Desktop and hides it in Web', async t => {
+  const web = createSandbox()
+  const webManager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const webHarness = controllerHarness(web, webManager)
+  web.module.apply(webHarness.ctx)
+  t.after(() => { for (const effect of webHarness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const webInstance = web.test.getInstance()
+  await delay(0)
+  const webEn = web.test.DICTIONARIES.en
+  const webTranslate = (key, params = {}) => (webEn[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  const webSettings = webInstance.UpdateWatchSettings({ t: webTranslate })
+  assert.equal(findAll(webSettings, node => node.props !== undefined && node.props['data-update-watch-harness-settings'] !== undefined).length, 0)
+
+  const sandbox = createSandbox()
+  let opened = 0
+  sandbox.window.dshDesktop = {
+    protocolVersion: 1,
+    updates: {
+      status: async () => ({ phase: 'error', failure: 'check' }),
+      subscribe() { return () => {} },
+      open: async () => { opened += 1 },
+      channels: {
+        get: async () => ({ channel: 'develop', unlocked: false, changing: false }),
+        subscribe() { return () => {} },
+      },
+    },
+  }
+  const manager = createManager({ listBundles: { ok: true, value: [] }, versions: {} })
+  const harness = controllerHarness(sandbox, manager)
+  sandbox.module.apply(harness.ctx)
+  t.after(() => { for (const effect of harness.effects.reverse()) if (typeof effect === 'function') effect() })
+  const instance = sandbox.test.getInstance()
+  await delay(0)
+  const dictionary = sandbox.test.DICTIONARIES.en
+  const translate = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match)
+  const settings = instance.UpdateWatchSettings({ t: translate })
+  const text = collectText(settings).join(' ')
+  assert.match(text, /DeepSeek Harness update/)
+  assert.match(text, /Could not check for DeepSeek Harness updates\. Open the updater for details\./)
+  assert.match(text, /Update channel: Development/)
+  const rows = findAll(settings, node => node.props !== undefined && node.props['data-update-watch-harness-settings'] !== undefined)
+  assert.equal(rows.length, 1)
+  const openButton = findAll(rows[0], node => node.type === 'button' && collectText(node).join(' ') === 'Open updater')[0]
+  assert.ok(openButton)
+  openButton.props.onClick()
+  await delay(0)
+  assert.equal(opened, 1)
 })
