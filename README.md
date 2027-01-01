@@ -3,6 +3,7 @@
 [English](./README.md) · [中文](./README.zh-CN.md)
 
 [![npm](https://img.shields.io/npm/v/dsh-update-watch)](https://www.npmjs.com/package/dsh-update-watch)
+[![npm provenance](https://img.shields.io/badge/npm%20provenance-SLSA%20v1-brightgreen)](https://www.npmjs.com/package/dsh-update-watch)
 [![test](https://github.com/Stijnus/dsh-update-watch/actions/workflows/test.yml/badge.svg)](https://github.com/Stijnus/dsh-update-watch/actions/workflows/test.yml)
 [![license](https://img.shields.io/npm/l/dsh-update-watch)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-blue)](https://github.com/topics/dsh-plugin)
