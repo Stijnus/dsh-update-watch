@@ -7,6 +7,12 @@ tarball and its checksum. A manual workflow run is a dry run only.
 
 ## One-time setup: npm trusted publishing
 
+**Status:** not yet configured for this package. `0.4.0` was published
+manually with a bypass-2FA granular token. Before the next tag release, add the
+trusted publisher in the package's npm settings (requires account 2FA on
+npmjs.com). Until then, tag releases stop at the publish step; publish locally
+with a bypass-2FA token first and let the workflow verify the existing version.
+
 The package is unscoped (`dsh-update-watch`), so the publishing npm account only
 has to own the package itself.
 
