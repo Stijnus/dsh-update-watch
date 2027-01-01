@@ -131,6 +131,22 @@ npm run pack:check
 3. 打开 **设置 → 通用 → 版本与更新**，确认 Update Watch 设置行和 **立即检查** 存在。
 4. 当 npm 上有更新的注册表插件版本时点击 **更新**，确认成功、需要重启或失败详情。如果桌面更新器报告状态，检查 **DeepSeek Harness 更新** 行和 **打开更新器**。
 
+### 端到端更新测试
+
+`verify/e2e-update.cjs` 在**使用者配置**（从 npm 安装，而非 link）中通过无头 Chrome 驱动真实 Web 界面，完整验证已发布更新的路径，不使用任何 mock：
+
+1. 在该配置中安装一个插件的旧版注册表副本，例如在 npm `latest` 为 `0.5.2` 时执行 `dsh plugin --profile web add dsh-workspace-status@0.5.1`，然后 `dsh web --port 3102` 启动并从日志复制带令牌的 URL。
+2. 用配置目录、包名和目标版本运行脚本：
+
+   ```sh
+   node verify/e2e-update.cjs --url 'http://127.0.0.1:3102/?token=…' \
+     --profile ~/.dsh/profiles/web --name dsh-workspace-status --to 0.5.2 \
+     --from 0.5.1 --out .verification/e2e-update/report.json \
+     --screenshots .verification/e2e-update
+   ```
+
+脚本会关闭 Preview 提示，等待更新提示中的 **Update <name> to <to>** 按钮，点击它，等待成功消息，并检查配置清单和已安装包。退出码 0 表示提示出现、更新安装完成且配置中为目标版本。需要 Google Chrome 和 `playwright-core`（从仓库解析，或通过 `--playwright-core <dir>` / `PLAYWRIGHT_CORE` 指定）；`--headed` 会显示浏览器窗口。`npm run test:e2e -- <args>` 运行同一脚本。
+
 ## 卸载
 
 ```sh

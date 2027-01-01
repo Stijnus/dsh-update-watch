@@ -8,6 +8,7 @@
   "type": "module",
   "scripts": {
     "test": "node --check index.js && node --check client.js && node --test",
+    "test:e2e": "node verify/e2e-update.cjs",
     "pack:check": "npm pack --dry-run",
     "prepublishOnly": "npm test"
   },

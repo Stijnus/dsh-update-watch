@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **End-to-end update test**: `npm run test:e2e -- --url <tokenized-url> --profile <profile-dir> --name <package> --to <version>`
+  runs `verify/e2e-update.cjs`, a headless-Chrome check of the published-update path in a
+  consumer Web profile: it waits for the Update Watch notice to offer the newer npm version,
+  clicks **Update**, then asserts the success message, the profile manifest and the installed
+  package. Prerequisites and the full command are in the README's *Verify* section.
+
 ## 0.4.1 — 2027-01-01
 
 ### Changed

@@ -148,6 +148,22 @@ The 41-test suite loads `client.js` in a sandbox, drives the shared controller w
 3. Open **Settings → General → Version and updates** and confirm the Update Watch rows, including **Check now**.
 4. When a newer registry plugin version is available, press **Update** and verify the row reports success, restart-required or the failure detail. If the Desktop updater reports a state, check the **DeepSeek Harness update** row and **Open updater**.
 
+### End-to-end update test
+
+`verify/e2e-update.cjs` proves the published-update path in a **consumer** profile (installed from npm, not linked), driving the real Web UI through headless Chrome with nothing mocked:
+
+1. In that profile, install an older registry copy of a plugin, for example `dsh plugin --profile web add dsh-workspace-status@0.5.1` while npm `latest` is `0.5.2`, start it with `dsh web --port 3102`, and copy the tokenized URL from the log.
+2. Run the script with the profile directory, package name and target version:
+
+   ```sh
+   node verify/e2e-update.cjs --url 'http://127.0.0.1:3102/?token=…' \
+     --profile ~/.dsh/profiles/web --name dsh-workspace-status --to 0.5.2 \
+     --from 0.5.1 --out .verification/e2e-update/report.json \
+     --screenshots .verification/e2e-update
+   ```
+
+The script dismisses the Preview notice, waits for the notice's **Update <name> to <to>** button, clicks it, waits for the success message, and checks the profile manifest and installed package. Exit code 0 means the row appeared, the update installed and the profile now holds the target version. It needs Google Chrome and `playwright-core` (resolved from the repo, via `--playwright-core <dir>`, or `PLAYWRIGHT_CORE`); `--headed` shows the browser. `npm run test:e2e -- <args>` runs the same script.
+
 ## Uninstall
 
 ```sh
